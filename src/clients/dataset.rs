@@ -467,6 +467,10 @@ impl DatasetClient {
     /// default. `expires_in_secs` follows the same rule as in
     /// [`create_items_public_url`](Self::create_items_public_url): positive, and at most
     /// [`MAX_EXPIRES_IN_SECS`](crate::common::MAX_EXPIRES_IN_SECS).
+    ///
+    /// The signature grants read access to all items until it expires, and, as for
+    /// [`create_items_public_url`](Self::create_items_public_url), anyone holding the URL can
+    /// change or remove the list options and the `format`, which the signature does not cover.
     pub async fn create_items_public_url_with_format(
         &self,
         options: DatasetListItemsOptions,

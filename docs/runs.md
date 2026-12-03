@@ -52,8 +52,8 @@ given point, so the reopen downloads the whole log again, and the lines of a mes
 only after the break (for example the rest of a stack trace) are not redirected.
 `ActorClient::call` and `TaskClient::call` do all of this for the run they wait for. When the
 redirection ends early on an error, they pass a `Log redirection stopped due to error: ..` message
-to the sink instead of failing the call. To read the log as raw chunks instead, use `run.log().stream_with_options(..)`; the
-[`raw_log`](../examples/raw_log.rs) example does.
+to the sink instead of failing the call. To read the log as raw chunks instead, use
+`run.log().stream_with_options(..)`; the [`raw_log`](../examples/raw_log.rs) example does.
 
 ```rust,no_run
 use apify_client::{ApifyClient, LogRedirect, StreamedLogOptions};

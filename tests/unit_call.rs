@@ -5,6 +5,7 @@
 
 mod common;
 
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -21,6 +22,7 @@ use apify_client::{
 use async_trait::async_trait;
 use chrono::Utc;
 use common::mock_backend::{client_with, MockBackend, MockOutcome};
+use futures_util::{Stream, StreamExt};
 use serde_json::{json, Value};
 
 const RUN_READY: &str = r#"{"data":{"id":"r1","actId":"a1","status":"READY"}}"#;
@@ -46,8 +48,9 @@ fn task_call_options(wait_secs: Option<i64>) -> TaskCallOptions {
     }
 }
 
-/// The chunks of one log stream, and the error it ends with, if any.
-type ScriptedStream = Vec<Result<Vec<u8>, ApifyClientError>>;
+/// The chunks of one log stream, ending with an error if the last one is, and whether the stream
+/// then stalls instead of ending.
+type ScriptedStream = (Vec<Result<Vec<u8>, ApifyClientError>>, bool);
 
 type Route = dyn Fn(&HttpRequest, usize) -> Result<HttpResponse, ApifyClientError> + Send + Sync;
 
@@ -144,12 +147,18 @@ impl HttpBackend for RouteBackend {
                 let mut streams = self.scripted_log_streams.lock().unwrap();
                 (!streams.is_empty()).then(|| streams.remove(0))
             };
-            if let Some(chunks) = scripted {
+            if let Some((chunks, stalls)) = scripted {
                 self.requests.lock().unwrap().push(request);
+                let chunks = futures_util::stream::iter(chunks);
+                let body: Pin<Box<dyn Stream<Item = _> + Send>> = if stalls {
+                    Box::pin(chunks.chain(futures_util::stream::pending()))
+                } else {
+                    Box::pin(chunks)
+                };
                 return Ok(StreamingHttpResponse {
                     status: 200,
                     headers: Default::default(),
-                    body: Box::pin(futures_util::stream::iter(chunks)),
+                    body,
                 });
             }
         }
@@ -781,7 +790,7 @@ async fn a_broken_log_stream_is_reopened_and_resumes_after_the_last_redirected_m
         Err(ApifyClientError::Http("connection reset".to_string())),
     ];
     // The reopened stream carries the whole log.
-    let backend = RouteBackend::with_scripted_log_streams(vec![broken], |request, _| {
+    let backend = RouteBackend::with_scripted_log_streams(vec![(broken, false)], |request, _| {
         if request.url.contains("stream=1") {
             return response(200, &format!("{LOG}2024-01-01T00:00:02.000Z third\n"));
         }
@@ -853,7 +862,7 @@ async fn stopping_after_a_broken_log_stream_reads_the_rest_of_the_log() {
         Ok(b"2024-01-01T00:00:00.000Z first\n".to_vec()),
         Err(ApifyClientError::Http("connection reset".to_string())),
     ];
-    let backend = RouteBackend::with_scripted_log_streams(vec![broken], |_, _| {
+    let backend = RouteBackend::with_scripted_log_streams(vec![(broken, false)], |_, _| {
         response(200, &format!("{LOG}2024-01-01T00:00:02.000Z third\n"))
     });
     let client = client_on(backend.clone(), 0);
@@ -884,5 +893,46 @@ async fn stopping_after_a_broken_log_stream_reads_the_rest_of_the_log() {
     assert_eq!(
         streamed.last_redirected_at(),
         Some(timestamp("2024-01-01T00:00:02.000Z"))
+    );
+}
+
+/// Stopping while a reopened stream is still replaying, and has not reached the last redirected
+/// message, reads the rest of the log in one request.
+#[tokio::test(start_paused = true)]
+async fn stopping_during_the_replay_of_a_reopened_stream_reads_the_rest_of_the_log() {
+    let broken = vec![
+        Ok(b"2024-01-01T00:00:00.000Z first\n".to_vec()),
+        Err(ApifyClientError::Http("connection reset".to_string())),
+    ];
+    // The reopened stream replays the first message and then stalls.
+    let stalled = vec![Ok(b"2024-01-01T00:00:00.000Z first\n".to_vec())];
+    let backend =
+        RouteBackend::with_scripted_log_streams(vec![(broken, false), (stalled, true)], |_, _| {
+            response(200, &format!("{LOG}2024-01-01T00:00:02.000Z third\n"))
+        });
+    let client = client_on(backend.clone(), 0);
+    let (messages, to_log) = collecting_sink();
+    let mut streamed = client
+        .run("r1")
+        .get_streamed_log(StreamedLogOptions {
+            to_log,
+            since: None,
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    streamed.start().unwrap();
+    // The first stream breaks at once, and the second one opens after the pause and stalls.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(backend.count(HttpMethod::Get, "stream=1"), 2);
+    streamed.stop().await.unwrap();
+
+    assert_eq!(
+        *messages.lock().unwrap(),
+        vec![
+            "2024-01-01T00:00:00.000Z first".to_string(),
+            "2024-01-01T00:00:01.000Z second".to_string(),
+            "2024-01-01T00:00:02.000Z third".to_string(),
+        ]
     );
 }
