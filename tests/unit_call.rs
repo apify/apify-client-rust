@@ -761,7 +761,8 @@ async fn a_task_call_still_returns_the_run_when_the_redirection_cannot_be_set_up
             return response(201, RUN_READY);
         }
         if request.url.contains("/actor-runs/r1") && !request.url.contains("/log") {
-            // The default redirection fetches the run once to name its messages, and so does the wait.
+            // The default redirection fetches the run once to name its messages, and so does
+            // the wait.
             return response(200, RUN_DONE);
         }
         response(500, r#"{"error":{"message":"down"}}"#)

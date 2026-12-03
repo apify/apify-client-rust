@@ -31,8 +31,8 @@ The API ranks the results of a search by relevance and returns them as a single 
 100 Actors, so a larger `limit` is reduced to 100. It ignores `offset`, and it reports the number
 of Actors it returned as `total`, not the number of Actors that match. A search therefore can't be
 paged through, and `search` has no iterator. `StoreSearchResult` has `items` and `limit`, the
-limit the API applied. When `items.len()` equals it, more Actors may match than were returned: narrow
-the search with a more specific query or with the filters.
+limit the API applied. When `items.len()` equals it, more Actors may match than were returned:
+narrow the search with a more specific query or with the filters.
 
 ```rust,no_run
 # use apify_client::{ApifyClient, StoreSearchOptions};
