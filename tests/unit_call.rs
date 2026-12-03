@@ -16,9 +16,10 @@ use apify_client::http_client::{
 use apify_client::timeouts::NO_TIMEOUT;
 use apify_client::{
     ActorBuildOptions, ActorCallOptions, ActorStartOptions, ApifyClient, ApifyClientError,
-    LogRedirect, StreamedLogOptions, TaskStartOptions, Timeout,
+    LogRedirect, StreamedLogOptions, TaskCallOptions, TaskStartOptions, Timeout,
 };
 use async_trait::async_trait;
+use chrono::Utc;
 use common::mock_backend::{client_with, MockBackend, MockOutcome};
 use serde_json::{json, Value};
 
@@ -37,6 +38,17 @@ fn call_options(wait_secs: Option<i64>) -> ActorCallOptions {
     }
 }
 
+fn task_call_options(wait_secs: Option<i64>) -> TaskCallOptions {
+    TaskCallOptions {
+        wait_secs,
+        log: LogRedirect::Disabled,
+        ..Default::default()
+    }
+}
+
+/// The chunks of one log stream, and the error it ends with, if any.
+type ScriptedStream = Vec<Result<Vec<u8>, ApifyClientError>>;
+
 type Route = dyn Fn(&HttpRequest, usize) -> Result<HttpResponse, ApifyClientError> + Send + Sync;
 
 /// A backend that answers by request, and records every request.
@@ -45,6 +57,8 @@ struct RouteBackend {
     route: Box<Route>,
     /// Makes every log stream deliver its first line and then fail, and raises the flag.
     failing_log_stream: Option<Arc<AtomicBool>>,
+    /// The chunks of the next log streams, in order. Once they are used up, the route answers.
+    scripted_log_streams: Mutex<Vec<ScriptedStream>>,
 }
 
 impl std::fmt::Debug for RouteBackend {
@@ -64,6 +78,22 @@ impl RouteBackend {
             requests: Mutex::new(Vec::new()),
             route: Box::new(route),
             failing_log_stream: None,
+            scripted_log_streams: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn with_scripted_log_streams(
+        streams: Vec<ScriptedStream>,
+        route: impl Fn(&HttpRequest, usize) -> Result<HttpResponse, ApifyClientError>
+            + Send
+            + Sync
+            + 'static,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            requests: Mutex::new(Vec::new()),
+            route: Box::new(route),
+            failing_log_stream: None,
+            scripted_log_streams: Mutex::new(streams),
         })
     }
 
@@ -78,6 +108,7 @@ impl RouteBackend {
             requests: Mutex::new(Vec::new()),
             route: Box::new(route),
             failing_log_stream: Some(stream_failed),
+            scripted_log_streams: Mutex::new(Vec::new()),
         })
     }
 
@@ -108,6 +139,20 @@ impl HttpBackend for RouteBackend {
         &self,
         request: HttpRequest,
     ) -> Result<StreamingHttpResponse, ApifyClientError> {
+        if request.url.contains("stream=1") {
+            let scripted = {
+                let mut streams = self.scripted_log_streams.lock().unwrap();
+                (!streams.is_empty()).then(|| streams.remove(0))
+            };
+            if let Some(chunks) = scripted {
+                self.requests.lock().unwrap().push(request);
+                return Ok(StreamingHttpResponse {
+                    status: 200,
+                    headers: Default::default(),
+                    body: Box::pin(futures_util::stream::iter(chunks)),
+                });
+            }
+        }
         let failing = self
             .failing_log_stream
             .as_ref()
@@ -124,7 +169,9 @@ impl HttpBackend for RouteBackend {
         stream_failed.store(true, Ordering::SeqCst);
         let chunks: Vec<Result<Vec<u8>, ApifyClientError>> = vec![
             Ok(b"2024-01-01T00:00:00.000Z first\n".to_vec()),
-            Err(ApifyClientError::Http("the stream broke".to_string())),
+            Err(ApifyClientError::InvalidResponse(
+                "the stream broke".to_string(),
+            )),
         ];
         Ok(StreamingHttpResponse {
             status: 200,
@@ -178,7 +225,7 @@ async fn call_does_not_abort_and_retry_a_slow_start() {
 
     let run = client
         .task("t")
-        .call::<Value>(None, TaskStartOptions::default(), None)
+        .call::<Value>(None, task_call_options(None))
         .await
         .unwrap();
     assert_eq!(run.status.as_deref(), Some("SUCCEEDED"));
@@ -233,7 +280,7 @@ async fn call_applies_the_timeout_of_the_client_to_the_start_and_the_polls() {
     client
         .task("t")
         .with_timeout(seven)
-        .call::<Value>(None, TaskStartOptions::default(), Some(5))
+        .call::<Value>(None, task_call_options(Some(5)))
         .await
         .unwrap();
     assert_eq!(backend.timeouts(), vec![Duration::from_secs(7); 4]);
@@ -408,7 +455,7 @@ async fn a_streamed_log_redirects_the_messages_of_the_log_to_the_sink() {
         .run("r1")
         .get_streamed_log(StreamedLogOptions {
             to_log,
-            from_start: true,
+            since: None,
         })
         .await
         .unwrap()
@@ -453,7 +500,7 @@ async fn the_default_redirection_prefixes_the_messages_with_the_actor_and_the_ru
         .run("r1")
         .get_streamed_log(StreamedLogOptions {
             to_log: LogRedirect::Disabled,
-            from_start: true,
+            since: None,
         })
         .await
         .unwrap();
@@ -471,7 +518,7 @@ async fn an_empty_log_stream_is_reopened() {
         .run("r1")
         .get_streamed_log(StreamedLogOptions {
             to_log,
-            from_start: true,
+            since: None,
         })
         .await
         .unwrap()
@@ -495,7 +542,7 @@ async fn stopping_before_the_first_bytes_reads_the_whole_log() {
         .run("r1")
         .get_streamed_log(StreamedLogOptions {
             to_log,
-            from_start: true,
+            since: None,
         })
         .await
         .unwrap()
@@ -512,14 +559,14 @@ async fn stopping_before_the_first_bytes_reads_the_whole_log() {
 }
 
 #[tokio::test]
-async fn from_start_false_drops_the_messages_stamped_before_the_call() {
+async fn since_drops_the_messages_stamped_before_it() {
     let client = client_on(log_backend(0), 0);
     let (messages, to_log) = collecting_sink();
     let mut streamed = client
         .run("r1")
         .get_streamed_log(StreamedLogOptions {
             to_log,
-            from_start: false,
+            since: Some(Utc::now()),
         })
         .await
         .unwrap()
@@ -596,7 +643,7 @@ async fn a_failing_log_stream_is_reported_by_stop_and_does_not_fail_call() {
         .run("r1")
         .get_streamed_log(StreamedLogOptions {
             to_log,
-            from_start: true,
+            since: None,
         })
         .await
         .unwrap()
@@ -604,7 +651,10 @@ async fn a_failing_log_stream_is_reported_by_stop_and_does_not_fail_call() {
     streamed.start().unwrap();
     tokio::time::sleep(Duration::from_millis(100)).await;
     let error = streamed.stop().await.expect_err("the stream broke");
-    assert!(matches!(error, ApifyClientError::Http(_)), "{error:?}");
+    assert!(
+        matches!(error, ApifyClientError::InvalidResponse(_)),
+        "{error:?}"
+    );
     assert_eq!(
         *messages.lock().unwrap(),
         vec!["2024-01-01T00:00:00.000Z first".to_string()]
@@ -636,8 +686,161 @@ async fn a_failing_log_stream_is_reported_by_stop_and_does_not_fail_call() {
         *messages.lock().unwrap(),
         vec![
             "2024-01-01T00:00:00.000Z first".to_string(),
-            "Log redirection stopped due to error: HTTP transport error: the stream broke"
-                .to_string()
+            "Log redirection stopped due to error: Invalid response: the stream broke".to_string()
         ]
+    );
+}
+
+/// A task call redirects the log of the run like an Actor call does.
+#[tokio::test]
+async fn a_task_call_redirects_the_log_of_the_run_to_the_sink() {
+    let backend = log_backend(0);
+    let client = client_on(backend.clone(), 0);
+    let (messages, log) = collecting_sink();
+    let run = client
+        .task("t")
+        .call::<Value>(
+            None,
+            TaskCallOptions {
+                start: TaskStartOptions::default(),
+                log,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(run.status.as_deref(), Some("SUCCEEDED"));
+    assert_eq!(
+        *messages.lock().unwrap(),
+        vec![
+            "2024-01-01T00:00:00.000Z first\n  trace".to_string(),
+            "2024-01-01T00:00:01.000Z second".to_string()
+        ]
+    );
+}
+
+/// The log goes to the standard output by default, which costs a request for the run and one
+/// for its Actor; `LogRedirect::Disabled` makes none of them.
+#[tokio::test]
+async fn a_task_call_redirects_by_default_and_not_when_disabled() {
+    let backend = log_backend(0);
+    let client = client_on(backend.clone(), 0);
+    client
+        .task("t")
+        .call::<Value>(None, TaskCallOptions::default())
+        .await
+        .unwrap();
+    // The run finishes at once, so the log is read in one request or streamed.
+    assert!(backend.count(HttpMethod::Get, "/log") >= 1);
+    assert_eq!(backend.count(HttpMethod::Get, "/actors/a1"), 1);
+
+    let backend = log_backend(0);
+    let client = client_on(backend.clone(), 0);
+    client
+        .task("t")
+        .call::<Value>(None, task_call_options(None))
+        .await
+        .unwrap();
+    assert_eq!(backend.count(HttpMethod::Get, "/log"), 0);
+}
+
+/// A redirection that cannot be set up does not fail the call: the run is waited for without it.
+#[tokio::test]
+async fn a_task_call_still_returns_the_run_when_the_redirection_cannot_be_set_up() {
+    let backend = RouteBackend::new(|request, _| {
+        if request.method == HttpMethod::Post {
+            return response(201, RUN_READY);
+        }
+        if request.url.contains("/actor-runs/r1") && !request.url.contains("/log") {
+            // The default redirection fetches the run once to name its messages, and so does the wait.
+            return response(200, RUN_DONE);
+        }
+        response(500, r#"{"error":{"message":"down"}}"#)
+    });
+    let client = client_on(backend, 0);
+    let run = client
+        .task("t")
+        .call::<Value>(None, TaskCallOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(run.status.as_deref(), Some("SUCCEEDED"));
+}
+
+fn timestamp(text: &str) -> chrono::DateTime<Utc> {
+    chrono::DateTime::parse_from_rfc3339(text)
+        .unwrap()
+        .with_timezone(&Utc)
+}
+
+/// A log stream that is cut off while the run goes on is reopened. The API replays the whole log,
+/// and the messages that were already redirected are not redirected again.
+#[tokio::test(start_paused = true)]
+async fn a_broken_log_stream_is_reopened_and_resumes_after_the_last_redirected_message() {
+    let broken = vec![
+        Ok(b"2024-01-01T00:00:00.000Z first\n  trace\n2024-01-01T00:00:01.000Z sec".to_vec()),
+        Err(ApifyClientError::Http("connection reset".to_string())),
+    ];
+    // The reopened stream carries the whole log.
+    let backend = RouteBackend::with_scripted_log_streams(vec![broken], |request, _| {
+        if request.url.contains("stream=1") {
+            return response(200, &format!("{LOG}2024-01-01T00:00:02.000Z third\n"));
+        }
+        response(200, RUN_DONE)
+    });
+    let client = client_on(backend.clone(), 0);
+    let (messages, to_log) = collecting_sink();
+    let mut streamed = client
+        .run("r1")
+        .get_streamed_log(StreamedLogOptions {
+            to_log,
+            since: None,
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(streamed.last_redirected_at(), None);
+    streamed.start().unwrap();
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    streamed.stop().await.unwrap();
+
+    assert_eq!(
+        *messages.lock().unwrap(),
+        vec![
+            "2024-01-01T00:00:00.000Z first\n  trace".to_string(),
+            "2024-01-01T00:00:01.000Z second".to_string(),
+            "2024-01-01T00:00:02.000Z third".to_string(),
+        ]
+    );
+    assert_eq!(backend.count(HttpMethod::Get, "stream=1"), 2);
+    assert_eq!(
+        streamed.last_redirected_at(),
+        Some(timestamp("2024-01-01T00:00:02.000Z"))
+    );
+}
+
+/// `since` starts the redirection at a given time, so a redirection can continue after a restart.
+#[tokio::test]
+async fn since_redirects_the_messages_stamped_at_that_time_or_later() {
+    let client = client_on(log_backend(0), 0);
+    let (messages, to_log) = collecting_sink();
+    let mut streamed = client
+        .run("r1")
+        .get_streamed_log(StreamedLogOptions {
+            to_log,
+            since: Some(timestamp("2024-01-01T00:00:01.000Z")),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    streamed.start().unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    streamed.stop().await.unwrap();
+    assert_eq!(
+        *messages.lock().unwrap(),
+        vec!["2024-01-01T00:00:01.000Z second".to_string()]
+    );
+    assert_eq!(
+        streamed.last_redirected_at(),
+        Some(timestamp("2024-01-01T00:00:01.000Z"))
     );
 }

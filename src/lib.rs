@@ -77,7 +77,8 @@ pub use timeouts::Timeout;
 pub use version::{API_SPEC_VERSION, CLIENT_VERSION};
 
 pub use clients::actor::{
-    ActorBuildOptions, ActorCallOptions, ActorStartOptions, TaskStartOptions, WaitForResources,
+    ActorBuildOptions, ActorCallOptions, ActorStartOptions, TaskCallOptions, TaskStartOptions,
+    WaitForResources,
 };
 pub use clients::actor_collection::ActorListOptions;
 pub use clients::actor_server::{
@@ -97,7 +98,9 @@ pub use clients::run::{
 };
 pub use clients::run_collection::RunListOptions;
 pub use clients::run_dataset_items::RunDatasetItemsIterator;
-pub use clients::store_collection::{StoreActorIterator, StoreListOptions};
+pub use clients::store_collection::{
+    StoreActorIterator, StoreListOptions, StoreSearchOptions, StoreSearchResult,
+};
 pub use clients::streamed_log::{
     LogRedirect, LogSink, StdoutLogSink, StreamedLog, StreamedLogOptions,
 };

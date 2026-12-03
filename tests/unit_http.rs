@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use apify_client::{
     ActorCallOptions, ActorStartOptions, ApifyClient, ApifyClientError, LastRunOptions,
-    LogRedirect, RequestCompression, StoreListOptions, TaskStartOptions, WaitForResources,
+    LogRedirect, RequestCompression, StoreListOptions, StoreSearchOptions, TaskStartOptions,
+    WaitForResources,
 };
 use common::mock_backend::{client_with, MockBackend, MockOutcome};
 use futures_util::StreamExt;
@@ -1699,39 +1700,55 @@ async fn iterate_steps_by_the_count_the_api_reports_when_it_exceeds_the_items_re
     assert!(urls[2].contains("offset=6"), "{urls:?}");
 }
 
-/// With `search` the API returns one page and ignores `offset`, so the iterator stops after it
-/// instead of requesting the same Actors again.
+/// A search is one request. The API ignores `offset` for it and reports the number of Actors it
+/// returned as `total`, so the result keeps only the items and the limit the API applied.
 #[tokio::test]
-async fn iterating_a_store_search_fetches_a_single_page() {
+async fn a_store_search_sends_one_request_and_returns_the_items_and_the_limit() {
     let backend = MockBackend::new(vec![MockOutcome::Status(
         200,
-        br#"{"data":{"total":2,"count":2,"items":[{"id":"a"},{"id":"b"}]}}"#.to_vec(),
+        br#"{"data":{"total":2,"count":2,"offset":0,"limit":10,"items":[{"id":"a"},{"id":"b"}]}}"#
+            .to_vec(),
     )]);
     let client = client_with(backend.clone(), 0);
 
-    let actors = client
+    let result = client
         .store()
-        .iterate(StoreListOptions {
-            search: Some("scraper".to_string()),
+        .search(StoreSearchOptions {
+            search: "scraper".to_string(),
             limit: Some(10),
+            category: Some("AI_AND_ML".to_string()),
             ..Default::default()
         })
-        .collect_all()
         .await
         .expect("ok");
 
-    let ids: Vec<&str> = actors.iter().map(|actor| actor.id.as_str()).collect();
+    let ids: Vec<&str> = result.items.iter().map(|actor| actor.id.as_str()).collect();
     assert_eq!(ids, ["a", "b"]);
+    assert_eq!(result.limit, 10);
     let urls = backend.urls();
     assert_eq!(urls.len(), 1, "{urls:?}");
     assert!(urls[0].contains("search=scraper"), "{urls:?}");
     assert!(urls[0].contains("limit=10"), "{urls:?}");
+    assert!(urls[0].contains("category=AI_AND_ML"), "{urls:?}");
+    assert!(!urls[0].contains("offset"), "{urls:?}");
+    assert!(!urls[0].contains("sortBy"), "{urls:?}");
 }
 
-/// The API treats an empty `search` as no search and pages through the Store, so the iterator
-/// keeps paging instead of stopping after the first page.
+/// The API answers an empty `search` with the Store listing, so it is not a search.
 #[tokio::test]
-async fn iterating_an_empty_store_search_pages_normally() {
+async fn a_store_search_rejects_an_empty_query_without_a_request() {
+    let backend = MockBackend::new(vec![]);
+    let client = client_with(backend.clone(), 0);
+
+    let result = client.store().search(StoreSearchOptions::default()).await;
+
+    assert!(matches!(result, Err(ApifyClientError::InvalidArgument(_))));
+    assert_eq!(backend.call_count(), 0);
+}
+
+/// Listing the Store never searches, and keeps paging through it as usual.
+#[tokio::test]
+async fn iterating_the_store_sends_no_search_and_pages_normally() {
     let backend = MockBackend::new(vec![
         MockOutcome::Status(
             200,
@@ -1751,7 +1768,7 @@ async fn iterating_an_empty_store_search_pages_normally() {
     let actors = client
         .store()
         .iterate(StoreListOptions {
-            search: Some(String::new()),
+            username: Some("apify".to_string()),
             ..Default::default()
         })
         .with_chunk_size(2)
@@ -1761,7 +1778,13 @@ async fn iterating_an_empty_store_search_pages_normally() {
 
     assert_eq!(actors.len(), 4);
     let urls = backend.urls();
+    assert!(urls[0].contains("username=apify"), "{urls:?}");
     assert!(urls[1].contains("offset=2"), "{urls:?}");
+    assert!(
+        urls.iter()
+            .all(|url| !url.contains("search") && !url.contains("sortBy")),
+        "{urls:?}"
+    );
 }
 
 /// A streaming call retries an error status until the response starts, like a buffered call.

@@ -2,6 +2,7 @@
 
 mod common;
 
+use apify_client::TaskCallOptions;
 use serde_json::json;
 
 /// Simple GET: listing tasks.
@@ -328,7 +329,13 @@ async fn task_webhooks_and_last_run() {
 
     let run = client
         .task(&task.id)
-        .call::<serde_json::Value>(None, Default::default(), Some(120))
+        .call::<serde_json::Value>(
+            None,
+            TaskCallOptions {
+                wait_secs: Some(120),
+                ..Default::default()
+            },
+        )
         .await
         .expect("call the task");
 

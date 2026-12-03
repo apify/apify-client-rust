@@ -39,7 +39,7 @@ be an Actor ID or a `username~name` (or `username/name`) reference.
 
 All fields are optional. Used by `start` and `start_raw`, and as `ActorCallOptions::start` by
 `call` and `call_raw` (there, `wait_for_finish` is server-side; `ActorCallOptions::wait_secs`
-controls client-side polling). [Tasks](tasks.md) take `TaskStartOptions`, which has the same
+controls client-side polling). [Tasks](tasks.md) take `TaskStartOptions` (inside `TaskCallOptions` for `call`), which has the same
 fields except `content_type` and `force_permission_level`, because `POST /actor-tasks/{id}/runs`
 documents neither.
 

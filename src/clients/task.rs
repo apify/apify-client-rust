@@ -4,7 +4,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::client::ApifyClient;
-use crate::clients::actor::{ActorStartOptions, TaskStartOptions};
+use crate::clients::actor::{ActorStartOptions, TaskCallOptions, TaskStartOptions};
 use crate::clients::base::{
     delete_resource, get_resource, post_creating, update_resource, ResourceContext,
 };
@@ -115,34 +115,35 @@ impl TaskClient {
         .await
     }
 
-    /// Starts the task and waits (client-side polling) for it to finish.
+    /// Starts the task and waits (client-side polling) for it to finish, redirecting the log of
+    /// the run while it waits.
     ///
-    /// `wait_secs` controls the wait budget:
-    /// - `None` polls indefinitely until the run reaches a terminal state.
-    /// - `Some(n)` bounds the wait to roughly `n` seconds; if the run has not finished by
-    ///   then, the **last fetched (still non-terminal) run is returned** rather than an
-    ///   error. Check `status` / `is_terminal()` on the result when using `Some`.
-    ///
-    /// Time spent retrying under [`TaskStartOptions::wait_for_resources`] does not count
-    /// toward `wait_secs`, since that budget only starts once the run has actually started.
+    /// See [`TaskCallOptions`] for the wait budget and the log redirection. The log goes to the
+    /// standard output unless `options.log` says otherwise. A redirection that ends early on an
+    /// error does not fail the call; a `Log redirection stopped due to error: ..` message goes to
+    /// the log sink instead. One that cannot be set up is reported on the standard error.
     ///
     /// Like [`ActorClient::call`](crate::clients::actor::ActorClient::call), the start request
     /// has no client-side timeout unless the client was given one with `with_timeout`, which
-    /// then applies to the polls as well. The log of the run is not redirected.
+    /// then applies to the polls as well.
     pub async fn call<T: Serialize>(
         &self,
         input: Option<&T>,
-        options: TaskStartOptions,
-        wait_secs: Option<i64>,
+        options: TaskCallOptions,
     ) -> ApifyClientResult<ActorRun> {
+        let TaskCallOptions {
+            start,
+            wait_secs,
+            log,
+        } = options;
         let run = self
-            .start_with_tier(input, options, Timeout::NoTimeout)
+            .start_with_tier(input, start, Timeout::NoTimeout)
             .await?;
         let mut run_client = self.root.run(run.id);
         if let Some(timeout) = self.ctx.timeout {
             run_client = run_client.with_timeout(timeout);
         }
-        run_client.wait_for_finish(wait_secs).await
+        run_client.wait_for_finish_with_log(wait_secs, log).await
     }
 
     /// Fetches the task's saved input.
