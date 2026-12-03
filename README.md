@@ -32,7 +32,8 @@ project needs `serde_json`. Two more dependencies are needed only for specific f
   `stream_with_options()`); it provides the `StreamExt` trait used to poll the returned stream.
   The [`raw_log`](examples/raw_log.rs) example imports `futures_util::StreamExt` for this. See
   [`docs/misc.md`](docs/misc.md#logs--clientlogbuild_or_run_id). Log redirection
-  (`ActorClient::call`, `TaskClient::call`, `RunClient::get_streamed_log`) needs no extra dependency.
+  (`ActorClient::call`, `TaskClient::call`, `RunClient::get_streamed_log`) needs no extra
+  dependency.
 - `chrono = "0.4"` — only if you construct or read timestamp values yourself. Model timestamp
   fields (e.g. `Actor::created_at`, `ActorRun::started_at`) are typed as `Option<chrono::DateTime<Utc>>`
   and `chrono` is **not** re-exported, so snippets that call `chrono::Utc::now()` (e.g. the

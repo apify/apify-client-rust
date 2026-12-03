@@ -228,8 +228,9 @@ impl StreamedLog {
 
     /// Stops redirecting the log. Waits up to one second for the lines in flight, then cuts the
     /// log stream. If the stream has delivered nothing yet, or broke off and was not replayed up to
-    /// the last redirected message, reads the whole log in one request instead. Fails with [`ApifyClientError::InvalidArgument`] when the redirection is not
-    /// started, and with the error that ended the redirection early, if there was one.
+    /// the last redirected message, reads the whole log in one request instead. Fails with
+    /// [`ApifyClientError::InvalidArgument`] when the redirection is not started, and with the
+    /// error that ended the redirection early, if there was one.
     pub async fn stop(&mut self) -> ApifyClientResult<()> {
         let Some(Running { control, mut task }) = self.running.take() else {
             return Err(ApifyClientError::InvalidArgument(
