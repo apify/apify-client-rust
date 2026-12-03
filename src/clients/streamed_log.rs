@@ -19,6 +19,7 @@ use tokio::task::JoinHandle;
 
 use crate::clients::log::{LogClient, LogOptions};
 use crate::error::{ApifyClientError, ApifyClientResult};
+use crate::http_client::is_error_retryable;
 
 /// How long to wait before reopening the log stream of a run that has not logged anything yet.
 /// The API serves such a log as an empty stream that ends at once. The pause doubles up to
@@ -149,7 +150,8 @@ struct Running {
 /// When the log stream is cut off while the run is still going, for example after the run has
 /// logged nothing for several minutes, the stream is reopened and the redirection resumes after
 /// the last redirected message. The API cannot continue a stream from a given point, so the
-/// reopen downloads the whole log again.
+/// reopen downloads the whole log again. The lines of a message that arrive only after the break
+/// (for example the rest of a stack trace) are not redirected.
 ///
 /// A line that continues a message in a later chunk is emitted as a message of its own.
 pub struct StreamedLog {
@@ -294,8 +296,14 @@ async fn redirect(
     loop {
         if is_stopping(&control) {
             // A stream opened this late would be cut after its first chunk, so if no stream has
-            // delivered anything yet, read the whole log in one request instead.
-            if !received_any {
+            // delivered anything yet, read the whole log in one request instead. The same goes
+            // for a stream that broke off and has not been replayed up to the last redirected
+            // message: the rest of the log is still unread.
+            let replay_pending = messages.replay_pending();
+            if !received_any || replay_pending {
+                if replay_pending {
+                    messages.prepare_reopen();
+                }
                 match log.get_bytes_with_options(raw.clone()).await {
                     Ok(content) => messages.feed(&content.unwrap_or_default(), &emit),
                     Err(error) => return Some(error),
@@ -333,9 +341,7 @@ async fn redirect(
                 }
                 Some(Err(_)) if is_stopping(&control) => break,
                 Some(Err(error)) => {
-                    let transport_failure =
-                        matches!(error, ApifyClientError::Http(_) | ApifyClientError::Timeout);
-                    if received_any && transport_failure && messages.replay_caught_up() {
+                    if received_any && is_error_retryable(&error) && messages.replay_caught_up() {
                         messages.prepare_reopen();
                         broke_off = true;
                         break;
@@ -387,6 +393,8 @@ struct MessageSplitter {
     /// `replay_skip_count` messages stamped exactly at it.
     replayed_until: Option<DateTime<Utc>>,
     replay_skip_count: usize,
+    /// Set when a stream broke off, until a message the stream before it did not carry arrives.
+    awaiting_replay: bool,
 }
 
 impl MessageSplitter {
@@ -403,6 +411,7 @@ impl MessageSplitter {
             redirected_at_last_timestamp: 0,
             replayed_until: None,
             replay_skip_count: 0,
+            awaiting_replay: false,
         }
     }
 
@@ -428,12 +437,19 @@ impl MessageSplitter {
         self.replayed_until.is_none() || self.replay_skip_count == 0
     }
 
+    /// Whether a stream broke off and the one after it has not yet got past the last redirected
+    /// message, so the log after that message has not been read.
+    fn replay_pending(&self) -> bool {
+        self.awaiting_replay
+    }
+
     /// Makes the next stream redirect only the messages after the last redirected one, since the
     /// API replays the log from its start. The incomplete last line is dropped, as the replay
     /// delivers it again.
     fn prepare_reopen(&mut self) {
         self.replayed_until = self.last_redirected_at;
         self.replay_skip_count = self.redirected_at_last_timestamp;
+        self.awaiting_replay = true;
         self.remainder.clear();
         self.relevant = self.replayed_until.is_none() && self.since.is_none();
     }
@@ -468,7 +484,11 @@ impl MessageSplitter {
             return true;
         };
         let time = time.with_timezone(&Utc);
-        if self.is_replayed(time) || self.since.is_some_and(|since| time < since) {
+        if self.is_replayed(time) {
+            return false;
+        }
+        self.awaiting_replay = false;
+        if self.since.is_some_and(|since| time < since) {
             return false;
         }
         if self.last_redirected_at == Some(time) {

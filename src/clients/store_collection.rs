@@ -148,7 +148,7 @@ impl StoreCollectionClient {
     /// The API answers a search with a single page of at most 100 Actors. There is no next page
     /// and no way to skip results, and the API does not report how many Actors match the query in
     /// total. A result holding as many Actors as [`StoreSearchResult::limit`] can therefore be cut
-    /// off: narrow it down with a more specific query or with the `category`, `username` and
+    /// off: narrow it down with a more specific query or with the `category`, `username`, and
     /// `pricing_model` options. To go through the whole Store, use [`list`](Self::list) or
     /// [`iterate`](Self::iterate).
     ///

@@ -48,10 +48,11 @@ timestamp of the last redirected message, so a redirection that was interrupted 
 reopening its empty log stream until the first bytes arrive. A stream that is cut off while the
 run goes on, for example after the run has logged nothing for several minutes, is reopened and
 the redirection resumes after the last redirected message. The API cannot continue a stream from a
-given point, so the reopen downloads the whole log again. `ActorClient::call` and
-`TaskClient::call` do all of this for the run they wait for; when the redirection ends early on an error, it passes a
-`Log redirection stopped due to error: ..` message to the sink instead of failing the call. To
-read the log as raw chunks instead, use `run.log().stream_with_options(..)`; the
+given point, so the reopen downloads the whole log again, and the lines of a message that arrive
+only after the break (for example the rest of a stack trace) are not redirected.
+`ActorClient::call` and `TaskClient::call` do all of this for the run they wait for. When the
+redirection ends early on an error, they pass a `Log redirection stopped due to error: ..` message
+to the sink instead of failing the call. To read the log as raw chunks instead, use `run.log().stream_with_options(..)`; the
 [`raw_log`](../examples/raw_log.rs) example does.
 
 ```rust,no_run

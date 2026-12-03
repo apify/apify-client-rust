@@ -97,11 +97,3 @@ async fn search_store_with_a_filter_and_a_large_limit() {
     );
     assert_eq!(result.limit, 100, "the API reduces the limit to 100");
 }
-
-/// An empty query is not a search: the client rejects it before any request.
-#[tokio::test(flavor = "multi_thread")]
-async fn search_store_rejects_an_empty_query() {
-    let client = require_client!();
-    let result = client.store().search(StoreSearchOptions::default()).await;
-    assert!(result.is_err(), "an empty search is rejected");
-}

@@ -158,19 +158,11 @@ pub struct TaskStartOptions {
 pub struct TaskCallOptions {
     /// The options of the run start.
     pub start: TaskStartOptions,
-    /// The wait budget, in seconds:
-    /// - `None` polls indefinitely until the run reaches a terminal state.
-    /// - `Some(n)` bounds the wait to roughly `n` seconds; if the run has not finished by then,
-    ///   the **last fetched (still non-terminal) run is returned** rather than an error. Check
-    ///   `status` / `is_terminal()` on the result.
-    ///
-    /// Time spent retrying under [`TaskStartOptions::wait_for_resources`] does not count toward
-    /// it, since that budget only starts once the run has actually started.
+    /// The wait budget, in seconds, as in [`ActorCallOptions::wait_secs`]. Time spent retrying
+    /// under [`TaskStartOptions::wait_for_resources`] does not count toward it.
     pub wait_secs: Option<i64>,
-    /// Where to redirect the log of the run while it is waited for. Redirects to the standard
-    /// output by default; [`LogRedirect::Disabled`] turns that off. A redirection that ends early
-    /// on an error does not fail the call: a `Log redirection stopped due to error: ..` message
-    /// goes to the sink.
+    /// Where to redirect the log of the run while it is waited for, as in
+    /// [`ActorCallOptions::log`]: to the standard output by default.
     pub log: LogRedirect,
 }
 

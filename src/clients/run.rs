@@ -430,9 +430,6 @@ impl RunClient {
         RunDatasetItemsIterator::new(self.clone(), options)
     }
 
-    /// When the log stream is cut off while the run is still going, the stream is reopened and
-    /// the redirection resumes after the last redirected message.
-    ///
     /// Returns the redirection of the run's log, or `None` if `options.to_log` is
     /// [`LogRedirect::Disabled`] or, for [`LogRedirect::Default`], the run does not exist. With a
     /// [`LogRedirect::Sink`] nothing is requested, so a missing run shows up as the error of

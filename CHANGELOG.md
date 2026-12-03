@@ -15,16 +15,19 @@ to [Semantic Versioning](https://semver.org/).
 - `StreamedLog::last_redirected_at` and `StreamedLogOptions::since`.
 
 ### Changed
-- **Breaking:** `StoreListOptions` loses `search`, `sort_by` and `allows_agentic_users`. Use
+- **Breaking:** `StoreListOptions` loses `search`, `sort_by`, and `allows_agentic_users`. Use
   `StoreCollectionClient::search` to search. The API ignores `sort_by`, so a listing comes in Store
   order and a search comes by relevance. The API dropped `allowsAgenticUsers` from the spec.
 - **Breaking:** `TaskClient::call` takes `TaskCallOptions { start, wait_secs, log }` instead of
   `TaskStartOptions` and `wait_secs`. It now redirects the log to the standard output by default;
   pass `LogRedirect::Disabled` to opt out.
-- **Breaking:** `StreamedLogOptions::from_start` is replaced by `since`, a `DateTime<Utc>`. Use
+- **Breaking:** `StreamedLogOptions::from_start` is replaced by `since`, an `Option<DateTime<Utc>>`. Use
   `since: None` for the whole log.
 - A log stream that is cut off while the run is still going is reopened, and the redirection
   resumes after the last redirected message.
+- Documented that the signature of `DatasetClient::create_items_public_url` and
+  `KeyValueStoreClient::create_keys_public_url` grants access to all items or all keys until it
+  expires, and that the list options of an items URL are not covered by it.
 - `ActorVersionCollectionClient::create` and `ActorVersionClient::update` use the `Long` timeout
   tier by default, since a version can carry its source files.
 - Synced with Apify OpenAPI spec `v2-2026-12-02T102104Z` (`API_SPEC_VERSION`). It documents that

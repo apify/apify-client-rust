@@ -32,7 +32,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
 
     // Prefer the ID discovered via search, but fall back to the well-known `apify/hello-world`
-    // identifier if Store ranking pushes it out of the results — that keeps the example
+    // identifier if Store ranking pushes it out of the results, which keeps the example
     // (and its CI smoke test) from failing when search results shift.
     let actor_id = found
         .items

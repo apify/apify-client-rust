@@ -844,3 +844,45 @@ async fn since_redirects_the_messages_stamped_at_that_time_or_later() {
         Some(timestamp("2024-01-01T00:00:01.000Z"))
     );
 }
+
+/// Stopping while a broken stream is waiting to be reopened reads the rest of the log in one
+/// request, so the messages logged after the break are not lost.
+#[tokio::test(start_paused = true)]
+async fn stopping_after_a_broken_log_stream_reads_the_rest_of_the_log() {
+    let broken = vec![
+        Ok(b"2024-01-01T00:00:00.000Z first\n".to_vec()),
+        Err(ApifyClientError::Http("connection reset".to_string())),
+    ];
+    let backend = RouteBackend::with_scripted_log_streams(vec![broken], |_, _| {
+        response(200, &format!("{LOG}2024-01-01T00:00:02.000Z third\n"))
+    });
+    let client = client_on(backend.clone(), 0);
+    let (messages, to_log) = collecting_sink();
+    let mut streamed = client
+        .run("r1")
+        .get_streamed_log(StreamedLogOptions {
+            to_log,
+            since: None,
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    streamed.start().unwrap();
+    // The stream breaks at once, and the reopen waits a second.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    streamed.stop().await.unwrap();
+
+    assert_eq!(
+        *messages.lock().unwrap(),
+        vec![
+            "2024-01-01T00:00:00.000Z first".to_string(),
+            "2024-01-01T00:00:01.000Z second".to_string(),
+            "2024-01-01T00:00:02.000Z third".to_string(),
+        ]
+    );
+    assert_eq!(backend.count(HttpMethod::Get, "stream=1"), 1);
+    assert_eq!(
+        streamed.last_redirected_at(),
+        Some(timestamp("2024-01-01T00:00:02.000Z"))
+    );
+}

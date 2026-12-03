@@ -447,6 +447,11 @@ impl DatasetClient {
     /// value fails with
     /// [`InvalidArgument`](crate::ApifyClientError::InvalidArgument) before any request is sent.
     /// Leave it out for a URL that does not expire.
+    ///
+    /// The signature grants read access to all items of the dataset until it expires. The list
+    /// options are added to the URL as plain query parameters that the signature does not cover,
+    /// so they only set the default shape of the response: anyone holding the URL can change or
+    /// remove them.
     pub async fn create_items_public_url(
         &self,
         options: DatasetListItemsOptions,
