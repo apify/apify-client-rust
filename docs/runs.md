@@ -26,7 +26,7 @@ collections are available via `actor.runs()` and `task.runs()`.
 | `charge(options)` | `RunChargeOptions` | `()` | Charges a pay-per-event run (always sends an idempotency key). |
 | `wait_for_finish(wait_secs)` | `Option<i64>` | `ActorRun` | Polls until the run is terminal. `None` waits indefinitely, without a client-side timeout on the polls; `Some(n)` bounds the wait, gives each poll the `Medium` tier plus the hold it asks the API for, and may return a still-running (non-terminal) run if `n` elapses first. A timeout set with `with_timeout` replaces both. A run ID that keeps 404ing past a 3-second grace period (reset by any successful fetch) returns the `404` as an error instead of polling forever. |
 | `dataset()` / `key_value_store()` / `request_queue()` / `log()` | — | resource client | Access the run's default storages and log. |
-| `get_streamed_log(options)` | `StreamedLogOptions { to_log, from_start }` | `Result<Option<StreamedLog>>` (async — `.await` it) | The [redirection](#log-redirection) of the run's log; `None` if `to_log` is `LogRedirect::Disabled`, or, for `LogRedirect::Default`, if the run does not exist. A custom sink makes no request, so a missing run shows up as the error of `stop()`. |
+| `get_streamed_log(options)` | `StreamedLogOptions { to_log, since }` | `Result<Option<StreamedLog>>` (async — `.await` it) | The [redirection](#log-redirection) of the run's log; `None` if `to_log` is `LogRedirect::Disabled`, or, for `LogRedirect::Default`, if the run does not exist. A custom sink makes no request, so a missing run shows up as the error of `stop()`. |
 
 ### Log redirection
 
@@ -42,12 +42,18 @@ stays in one piece, and each message goes to a `LogSink`:
   a logging framework.
 - `LogRedirect::Disabled` redirects nothing.
 
-`from_start: false` drops the messages stamped before the call. A run that has not logged yet is
-followed by reopening its empty log stream until the first bytes arrive. `ActorClient::call` does
-all of this for the run it waits for; when the redirection ends early on an error, it passes a
-`Log redirection stopped due to error: ..` message to the sink instead of failing the call. To
-read the log as raw chunks instead, use `run.log().stream_with_options(..)`; the
-[`raw_log`](../examples/raw_log.rs) example does.
+`since` drops the messages stamped before it. `StreamedLog::last_redirected_at()` returns the
+timestamp of the last redirected message, so a redirection that was interrupted can continue with
+`since` set to that timestamp plus one millisecond. A run that has not logged yet is followed by
+reopening its empty log stream until the first bytes arrive. A stream that is cut off while the
+run goes on, for example after the run has logged nothing for several minutes, is reopened and
+the redirection resumes after the last redirected message. The API cannot continue a stream from a
+given point, so the reopen downloads the whole log again, and the lines of a message that arrive
+only after the break (for example the rest of a stack trace) are not redirected.
+`ActorClient::call` and `TaskClient::call` do all of this for the run they wait for. When the
+redirection ends early on an error, they pass a `Log redirection stopped due to error: ..` message
+to the sink instead of failing the call. To read the log as raw chunks instead, use
+`run.log().stream_with_options(..)`; the [`raw_log`](../examples/raw_log.rs) example does.
 
 ```rust,no_run
 use apify_client::{ApifyClient, LogRedirect, StreamedLogOptions};
@@ -57,7 +63,7 @@ let run = client.run(run_id);
 let mut streamed_log = run
     .get_streamed_log(StreamedLogOptions {
         to_log: LogRedirect::to_sink(|message: &str| println!("run -> {message}")),
-        from_start: true,
+        since: None,
     })
     .await?
     .ok_or("the run does not exist")?;

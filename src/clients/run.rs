@@ -446,7 +446,7 @@ impl RunClient {
         &self,
         options: StreamedLogOptions,
     ) -> ApifyClientResult<Option<StreamedLog>> {
-        let StreamedLogOptions { to_log, from_start } = options;
+        let StreamedLogOptions { to_log, since } = options;
         let (sink, prefix): (Arc<dyn LogSink>, String) = match to_log {
             LogRedirect::Disabled => return Ok(None),
             LogRedirect::Sink(sink) => (sink, String::new()),
@@ -475,6 +475,40 @@ impl RunClient {
                 (Arc::new(StdoutLogSink), format!("{name} -> "))
             }
         };
-        Ok(Some(StreamedLog::new(self.log(), sink, prefix, from_start)))
+        Ok(Some(StreamedLog::new(self.log(), sink, prefix, since)))
+    }
+
+    /// Waits for the run to finish like [`wait_for_finish`](Self::wait_for_finish), redirecting
+    /// its log meanwhile, the way `call()` of an Actor or a task does.
+    ///
+    /// A redirection that cannot be set up is reported on the standard error and the run is
+    /// waited for without it, since the run has already started and the caller has to get it. One
+    /// that ends early on an error is reported to the log sink.
+    pub(crate) async fn wait_for_finish_with_log(
+        &self,
+        wait_secs: Option<i64>,
+        log: LogRedirect,
+    ) -> ApifyClientResult<ActorRun> {
+        let mut streamed_log = self
+            .get_streamed_log(StreamedLogOptions {
+                to_log: log,
+                since: None,
+            })
+            .await
+            .unwrap_or_else(|error| {
+                eprintln!("Log redirection could not start: {error}");
+                None
+            });
+        if let Some(streamed_log) = streamed_log.as_mut() {
+            // A redirection that was just created is not started yet, so this cannot fail.
+            let _ = streamed_log.start();
+        }
+        let finished = self.wait_for_finish(wait_secs).await;
+        if let Some(streamed_log) = streamed_log.as_mut() {
+            if let Err(error) = streamed_log.stop().await {
+                streamed_log.warn(&error);
+            }
+        }
+        finished
     }
 }

@@ -3,12 +3,13 @@
 //! [`StreamedLog`] follows the log
 //! of a run in a background task, splits it into messages at the timestamps the Actor's log lines
 //! start with, and hands every message to a [`LogSink`]. [`ActorClient::call`] uses it to redirect
-//! the log of the run it waits for.
+//! the log of the run it waits for, and so does [`TaskClient::call`].
 //!
 //! [`ActorClient::call`]: crate::clients::actor::ActorClient::call
+//! [`TaskClient::call`]: crate::clients::task::TaskClient::call
 
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -18,6 +19,7 @@ use tokio::task::JoinHandle;
 
 use crate::clients::log::{LogClient, LogOptions};
 use crate::error::{ApifyClientError, ApifyClientResult};
+use crate::http_client::is_error_retryable;
 
 /// How long to wait before reopening the log stream of a run that has not logged anything yet.
 /// The API serves such a log as an empty stream that ends at once. The pause doubles up to
@@ -25,6 +27,10 @@ use crate::error::{ApifyClientError, ApifyClientResult};
 const EMPTY_LOG_STREAM_RETRY: Duration = Duration::from_millis(500);
 /// The longest pause between two reopenings of an empty log stream.
 const EMPTY_LOG_STREAM_MAX_RETRY: Duration = Duration::from_secs(5);
+/// How long to wait before reopening a log stream that broke off before its end. A stream that has
+/// carried no data for several minutes is cut off even though the run goes on. The stream of a
+/// finished log ends without an error.
+const BROKEN_LOG_STREAM_REOPEN: Duration = Duration::from_secs(1);
 /// How long [`StreamedLog::stop`] lets the lines already in flight arrive before it cuts the
 /// log stream.
 const STOP_GRACE: Duration = Duration::from_secs(1);
@@ -71,10 +77,11 @@ impl LogSink for StdoutLogSink {
     }
 }
 
-/// Where the log of a run goes: the `log` option of [`ActorClient::call`] and the `to_log` option
-/// of [`RunClient::get_streamed_log`].
+/// Where the log of a run goes: the `log` option of [`ActorClient::call`] and
+/// [`TaskClient::call`], and the `to_log` option of [`RunClient::get_streamed_log`].
 ///
 /// [`ActorClient::call`]: crate::clients::actor::ActorClient::call
+/// [`TaskClient::call`]: crate::clients::task::TaskClient::call
 /// [`RunClient::get_streamed_log`]: crate::clients::run::RunClient::get_streamed_log
 #[derive(Clone, Default)]
 pub enum LogRedirect {
@@ -106,23 +113,16 @@ impl fmt::Debug for LogRedirect {
 }
 
 /// Options of [`RunClient::get_streamed_log`](crate::clients::run::RunClient::get_streamed_log).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct StreamedLogOptions {
     /// Where to redirect the log. [`LogRedirect::Disabled`] makes `get_streamed_log` return
     /// `None`.
     pub to_log: LogRedirect,
-    /// Redirect the log from its beginning. When `false`, messages stamped before the call are
-    /// dropped. Defaults to `true`.
-    pub from_start: bool,
-}
-
-impl Default for StreamedLogOptions {
-    fn default() -> Self {
-        Self {
-            to_log: LogRedirect::Default,
-            from_start: true,
-        }
-    }
+    /// Redirect only the messages stamped at this time or later. By default, the whole log is
+    /// redirected. Redirecting only the recent messages can be useful for long-running Actors,
+    /// such as Server Actors. To continue a redirection that was interrupted, pass
+    /// [`StreamedLog::last_redirected_at`] plus one millisecond.
+    pub since: Option<DateTime<Utc>>,
 }
 
 /// What the redirection task is asked to do.
@@ -147,12 +147,19 @@ struct Running {
 /// [`start`](Self::start) spawns a task that follows the log, and [`stop`](Self::stop) ends it.
 /// Dropping a started `StreamedLog` cancels the task without reading the rest of the log.
 ///
+/// When the log stream is cut off while the run is still going, for example after the run has
+/// logged nothing for several minutes, the stream is reopened and the redirection resumes after
+/// the last redirected message. The API cannot continue a stream from a given point, so the
+/// reopen downloads the whole log again. The lines of a message that arrive only after the break
+/// (for example the rest of a stack trace) are not redirected.
+///
 /// A line that continues a message in a later chunk is emitted as a message of its own.
 pub struct StreamedLog {
     log: LogClient,
     sink: Arc<dyn LogSink>,
     prefix: String,
-    relevancy_limit: Option<DateTime<Utc>>,
+    since: Option<DateTime<Utc>>,
+    last_redirected_at: Arc<Mutex<Option<DateTime<Utc>>>>,
     running: Option<Running>,
 }
 
@@ -170,15 +177,26 @@ impl StreamedLog {
         log: LogClient,
         sink: Arc<dyn LogSink>,
         prefix: String,
-        from_start: bool,
+        since: Option<DateTime<Utc>>,
     ) -> Self {
         Self {
             log,
             sink,
             prefix,
-            relevancy_limit: (!from_start).then(Utc::now),
+            since,
+            last_redirected_at: Arc::default(),
             running: None,
         }
+    }
+
+    /// The timestamp of the last redirected message, or `None` if nothing has been redirected
+    /// yet. Pass it plus one millisecond as [`StreamedLogOptions::since`] to continue the
+    /// redirection after a restart.
+    pub fn last_redirected_at(&self) -> Option<DateTime<Utc>> {
+        *self
+            .last_redirected_at
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Reports a failure of the redirection to the sink of the log, without the prefix, so the log
@@ -201,7 +219,7 @@ impl StreamedLog {
             self.log.clone(),
             self.sink.clone(),
             self.prefix.clone(),
-            self.relevancy_limit,
+            MessageSplitter::new(self.since, self.last_redirected_at.clone()),
             receiver,
         ));
         self.running = Some(Running { control, task });
@@ -209,9 +227,10 @@ impl StreamedLog {
     }
 
     /// Stops redirecting the log. Waits up to one second for the lines in flight, then cuts the
-    /// log stream. If the stream has delivered nothing yet, reads the whole log in one request
-    /// instead. Fails with [`ApifyClientError::InvalidArgument`] when the redirection is not
-    /// started, and with the error that ended the redirection early, if there was one.
+    /// log stream. If the stream has delivered nothing yet, or broke off and was not replayed up to
+    /// the last redirected message, reads the whole log in one request instead. Fails with
+    /// [`ApifyClientError::InvalidArgument`] when the redirection is not started, and with the
+    /// error that ended the redirection early, if there was one.
     pub async fn stop(&mut self) -> ApifyClientResult<()> {
         let Some(Running { control, mut task }) = self.running.take() else {
             return Err(ApifyClientError::InvalidArgument(
@@ -256,28 +275,40 @@ async fn stopped(mut control: watch::Receiver<Control>) {
 }
 
 /// The redirection task. Returns the error that ended it early.
+///
+/// The API serves the log of a run that has not logged anything yet as an empty stream that ends
+/// at once, so the stream is reopened until the first bytes arrive. A stream that broke off after
+/// it had delivered data is reopened too. A stream that ends without an error after delivering
+/// data carried the whole log of a finished run.
 async fn redirect(
     log: LogClient,
     sink: Arc<dyn LogSink>,
     prefix: String,
-    relevancy_limit: Option<DateTime<Utc>>,
+    mut messages: MessageSplitter,
     control: watch::Receiver<Control>,
 ) -> Option<ApifyClientError> {
-    let mut messages = MessageSplitter::new(relevancy_limit);
     let emit = |message: &str| sink.line(&format!("{prefix}{message}"));
     let raw = LogOptions {
         raw: Some(true),
         download: None,
     };
     let mut retry = EMPTY_LOG_STREAM_RETRY;
-    // The API serves the log of a run that has not logged anything yet as an empty stream that
-    // ends at once, so reopen it until the first bytes arrive. Once stopped, read the whole log
-    // in one request instead.
+    let mut received_any = false;
     loop {
         if is_stopping(&control) {
-            match log.get_bytes_with_options(raw.clone()).await {
-                Ok(content) => messages.feed(&content.unwrap_or_default(), &emit),
-                Err(error) => return Some(error),
+            // A stream opened this late would be cut after its first chunk, so if no stream has
+            // delivered anything yet, read the whole log in one request instead. The same goes
+            // for a stream that broke off and has not been replayed up to the last redirected
+            // message: the rest of the log is still unread.
+            let replay_pending = messages.replay_pending();
+            if !received_any || replay_pending {
+                if replay_pending {
+                    messages.prepare_reopen();
+                }
+                match log.get_bytes_with_options(raw.clone()).await {
+                    Ok(content) => messages.feed(&content.unwrap_or_default(), &emit),
+                    Err(error) => return Some(error),
+                }
             }
             break;
         }
@@ -295,7 +326,7 @@ async fn redirect(
             continue;
         }
         futures_util::pin_mut!(stream);
-        let mut received_any = false;
+        let mut broke_off = false;
         loop {
             let item = tokio::select! {
                 item = stream.next() => item,
@@ -311,20 +342,37 @@ async fn redirect(
                 }
                 Some(Err(_)) if is_stopping(&control) => break,
                 Some(Err(error)) => {
+                    if received_any && is_error_retryable(&error) && messages.replay_caught_up() {
+                        messages.prepare_reopen();
+                        broke_off = true;
+                        break;
+                    }
+                    // Either the error is final, or the reopened stream broke off again before it
+                    // reached the last redirected message, so reopening would not get further.
                     messages.finish(&emit);
                     return Some(error);
                 }
                 None => break,
             }
         }
-        if received_any {
+        if received_any && !broke_off {
+            if is_stopping(&control) && messages.replay_pending() {
+                // The stop cut a replaying stream short, so read the rest of the log.
+                continue;
+            }
             break;
         }
+        let pause = if received_any {
+            BROKEN_LOG_STREAM_REOPEN
+        } else {
+            let pause = retry;
+            retry = (retry * 2).min(EMPTY_LOG_STREAM_MAX_RETRY);
+            pause
+        };
         tokio::select! {
-            () = tokio::time::sleep(retry) => {}
+            () = tokio::time::sleep(pause) => {}
             () = stopped(control.clone()) => {}
         }
-        retry = (retry * 2).min(EMPTY_LOG_STREAM_MAX_RETRY);
     }
     // Whatever is left may be incomplete, or the last line of the log without a line break.
     messages.finish(&emit);
@@ -337,18 +385,38 @@ struct MessageSplitter {
     /// The incomplete last line of the bytes fed so far, led by the line break before it.
     remainder: Vec<u8>,
     /// Messages stamped before this are dropped.
-    relevancy_limit: Option<DateTime<Utc>>,
+    since: Option<DateTime<Utc>>,
     /// Whether the message in progress at the end of the previous batch was relevant, so the
     /// lines that continue it are too.
     relevant: bool,
+    /// The timestamp of the last redirected message, shared with the [`StreamedLog`].
+    shared_last_redirected_at: Arc<Mutex<Option<DateTime<Utc>>>>,
+    last_redirected_at: Option<DateTime<Utc>>,
+    /// How many redirected messages carry `last_redirected_at`. Several can share a millisecond.
+    redirected_at_last_timestamp: usize,
+    /// A reopened stream replays the messages before `replayed_until`, and the first
+    /// `replay_skip_count` messages stamped exactly at it.
+    replayed_until: Option<DateTime<Utc>>,
+    replay_skip_count: usize,
+    /// Set when a stream broke off, until a message the stream before it did not carry arrives.
+    awaiting_replay: bool,
 }
 
 impl MessageSplitter {
-    fn new(relevancy_limit: Option<DateTime<Utc>>) -> Self {
+    fn new(
+        since: Option<DateTime<Utc>>,
+        shared_last_redirected_at: Arc<Mutex<Option<DateTime<Utc>>>>,
+    ) -> Self {
         Self {
             remainder: Vec::new(),
-            relevancy_limit,
-            relevant: relevancy_limit.is_none(),
+            since,
+            relevant: since.is_none(),
+            shared_last_redirected_at,
+            last_redirected_at: None,
+            redirected_at_last_timestamp: 0,
+            replayed_until: None,
+            replay_skip_count: 0,
+            awaiting_replay: false,
         }
     }
 
@@ -369,13 +437,35 @@ impl MessageSplitter {
         self.feed(&[], emit);
     }
 
+    /// Whether the current stream got at least as far as the stream before it.
+    fn replay_caught_up(&self) -> bool {
+        self.replayed_until.is_none() || self.replay_skip_count == 0
+    }
+
+    /// Whether a stream broke off and the one after it has not yet got past the last redirected
+    /// message, so the log after that message has not been read.
+    fn replay_pending(&self) -> bool {
+        self.awaiting_replay
+    }
+
+    /// Makes the next stream redirect only the messages after the last redirected one, since the
+    /// API replays the log from its start. The incomplete last line is dropped, as the replay
+    /// delivers it again.
+    fn prepare_reopen(&mut self) {
+        self.replayed_until = self.last_redirected_at;
+        self.replay_skip_count = self.redirected_at_last_timestamp;
+        self.awaiting_replay = true;
+        self.remainder.clear();
+        self.relevant = self.replayed_until.is_none() && self.since.is_none();
+    }
+
     fn emit_messages(&mut self, text: &str, emit: &dyn Fn(&str)) {
         let mut message = String::new();
         for line in text.split('\n') {
             if starts_with_timestamp(line) {
                 self.emit_message(&message, emit);
                 message.clear();
-                self.relevant = self.is_relevant(&line[..TIMESTAMP_LEN]);
+                self.relevant = self.accept(&line[..TIMESTAMP_LEN]);
             }
             if !message.is_empty() {
                 message.push('\n');
@@ -392,14 +482,47 @@ impl MessageSplitter {
         }
     }
 
-    fn is_relevant(&self, timestamp: &str) -> bool {
-        match (
-            self.relevancy_limit,
-            DateTime::parse_from_rfc3339(timestamp),
-        ) {
-            (Some(limit), Ok(time)) => time >= limit,
-            _ => true,
+    /// Whether the message stamped `timestamp` is to be redirected, and if it is, remembers it as
+    /// the last redirected one.
+    fn accept(&mut self, timestamp: &str) -> bool {
+        let Ok(time) = DateTime::parse_from_rfc3339(timestamp) else {
+            return true;
+        };
+        let time = time.with_timezone(&Utc);
+        if self.is_replayed(time) {
+            return false;
         }
+        self.awaiting_replay = false;
+        if self.since.is_some_and(|since| time < since) {
+            return false;
+        }
+        if self.last_redirected_at == Some(time) {
+            self.redirected_at_last_timestamp += 1;
+        } else {
+            self.last_redirected_at = Some(time);
+            self.redirected_at_last_timestamp = 1;
+            *self
+                .shared_last_redirected_at
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(time);
+        }
+        true
+    }
+
+    /// Whether a message of a reopened stream was already redirected before the stream broke off.
+    fn is_replayed(&mut self, time: DateTime<Utc>) -> bool {
+        let Some(until) = self.replayed_until else {
+            return false;
+        };
+        if time < until {
+            return true;
+        }
+        if time == until && self.replay_skip_count > 0 {
+            self.replay_skip_count -= 1;
+            return true;
+        }
+        self.replayed_until = None;
+        false
     }
 }
 
@@ -421,10 +544,14 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
 
-    fn split(limit: Option<DateTime<Utc>>, chunks: &[&str], finish: bool) -> Vec<String> {
+    fn splitter(since: Option<DateTime<Utc>>) -> MessageSplitter {
+        MessageSplitter::new(since, Arc::default())
+    }
+
+    fn split(since: Option<DateTime<Utc>>, chunks: &[&str], finish: bool) -> Vec<String> {
         let out = RefCell::new(Vec::new());
         let emit = |m: &str| out.borrow_mut().push(m.to_string());
-        let mut splitter = MessageSplitter::new(limit);
+        let mut splitter = splitter(since);
         for chunk in chunks {
             splitter.feed(chunk.as_bytes(), &emit);
         }
@@ -442,7 +569,7 @@ mod tests {
             crate::ApifyClient::new("token").log("run"),
             Arc::new(move |line: &str| sink.lock().unwrap().push(line.to_string())),
             "actor runId:run -> ".to_string(),
-            true,
+            None,
         );
         streamed.warn(&ApifyClientError::Http("it broke".to_string()));
         assert_eq!(
@@ -491,7 +618,7 @@ mod tests {
     }
 
     #[test]
-    fn messages_stamped_before_the_limit_are_dropped() {
+    fn messages_stamped_before_since_are_dropped() {
         let limit = DateTime::parse_from_rfc3339("2024-01-01T00:00:01.000Z")
             .unwrap()
             .with_timezone(&Utc);
@@ -500,6 +627,82 @@ mod tests {
             split(Some(limit), &[log], true),
             vec!["2024-01-01T00:00:01.000Z new".to_string()]
         );
+    }
+
+    /// Feeds `chunks` to a splitter in turn, reopening it (as a broken stream does) before each
+    /// chunk after the first, and returns what it emitted and its last redirected timestamp.
+    fn split_with_reopens(chunks: &[&str]) -> (Vec<String>, Option<DateTime<Utc>>) {
+        let out = RefCell::new(Vec::new());
+        let emit = |m: &str| out.borrow_mut().push(m.to_string());
+        let mut splitter = splitter(None);
+        for (index, chunk) in chunks.iter().enumerate() {
+            if index > 0 {
+                assert!(splitter.replay_caught_up());
+                splitter.prepare_reopen();
+            }
+            splitter.feed(chunk.as_bytes(), &emit);
+        }
+        splitter.finish(&emit);
+        (out.into_inner(), splitter.last_redirected_at)
+    }
+
+    #[test]
+    fn a_reopened_stream_redirects_only_the_messages_after_the_last_redirected_one() {
+        let first = "2024-01-01T00:00:00.000Z a\n2024-01-01T00:00:01.000Z b\n2024-01-01T00:00:02.000Z c\n2024-01-01T00:00:03.000Z incompl";
+        let replay = "2024-01-01T00:00:00.000Z a\n2024-01-01T00:00:01.000Z b\n2024-01-01T00:00:02.000Z c\n2024-01-01T00:00:03.000Z incomplete\n2024-01-01T00:00:04.000Z d\n";
+        let (out, last) = split_with_reopens(&[first, replay]);
+        assert_eq!(
+            out,
+            vec![
+                "2024-01-01T00:00:00.000Z a",
+                "2024-01-01T00:00:01.000Z b",
+                "2024-01-01T00:00:02.000Z c",
+                "2024-01-01T00:00:03.000Z incomplete",
+                "2024-01-01T00:00:04.000Z d",
+            ]
+        );
+        assert_eq!(
+            last,
+            Some(
+                DateTime::parse_from_rfc3339("2024-01-01T00:00:04.000Z")
+                    .unwrap()
+                    .with_timezone(&Utc)
+            )
+        );
+    }
+
+    #[test]
+    fn messages_sharing_a_millisecond_are_not_redirected_twice_by_a_reopen() {
+        let first =
+            "2024-01-01T00:00:00.000Z a\n2024-01-01T00:00:00.000Z b\n2024-01-01T00:00:01.000Z c\n";
+        let replay = "2024-01-01T00:00:00.000Z a\n2024-01-01T00:00:00.000Z b\n2024-01-01T00:00:01.000Z c\n2024-01-01T00:00:01.000Z d\n";
+        let (out, _) = split_with_reopens(&[first, replay]);
+        assert_eq!(
+            out,
+            vec![
+                "2024-01-01T00:00:00.000Z a",
+                "2024-01-01T00:00:00.000Z b",
+                "2024-01-01T00:00:01.000Z c",
+                "2024-01-01T00:00:01.000Z d",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_reopened_stream_that_falls_short_of_the_last_redirected_message_cannot_be_reopened_again()
+    {
+        let out = RefCell::new(Vec::new());
+        let emit = |m: &str| out.borrow_mut().push(m.to_string());
+        let mut splitter = splitter(None);
+        splitter.feed(
+            b"2024-01-01T00:00:00.000Z a\n2024-01-01T00:00:01.000Z b\n",
+            &emit,
+        );
+        splitter.finish(&emit);
+        splitter.prepare_reopen();
+        // The replay breaks off before it reaches `b`.
+        splitter.feed(b"2024-01-01T00:00:00.000Z a\n", &emit);
+        assert!(!splitter.replay_caught_up());
     }
 
     #[test]

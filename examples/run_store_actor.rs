@@ -7,7 +7,7 @@
 //!
 //! Run with: `APIFY_TOKEN=... cargo run --example run_store_actor`
 
-use apify_client::{ApifyClient, StoreListOptions};
+use apify_client::{ApifyClient, StoreSearchOptions};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -22,19 +22,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Discover the public `apify/hello-world` Actor through the Apify Store API. It is free,
     // fast, and runs without input, which keeps this example reliable.
-    let store_page = client
+    let found = client
         .store()
-        .list(StoreListOptions {
-            search: Some("hello world".to_string()),
+        .search(StoreSearchOptions {
+            search: "hello world".to_string(),
             limit: Some(25),
             ..Default::default()
         })
         .await?;
 
     // Prefer the ID discovered via search, but fall back to the well-known `apify/hello-world`
-    // identifier if Store ranking pushes it out of the first page — that keeps the example
+    // identifier if Store ranking pushes it out of the results, which keeps the example
     // (and its CI smoke test) from failing when search results shift.
-    let actor_id = store_page
+    let actor_id = found
         .items
         .into_iter()
         .find(|a| {

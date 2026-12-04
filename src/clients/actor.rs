@@ -16,7 +16,7 @@ use crate::clients::build::BuildClient;
 use crate::clients::build_collection::BuildCollectionClient;
 use crate::clients::run::{LastRunOptions, RunClient};
 use crate::clients::run_collection::RunCollectionClient;
-use crate::clients::streamed_log::{LogRedirect, StreamedLogOptions};
+use crate::clients::streamed_log::LogRedirect;
 use crate::clients::webhook_collection::WebhookCollectionClient;
 use crate::common::{parse_data_envelope, QueryParams};
 use crate::error::ApifyClientResult;
@@ -125,7 +125,7 @@ pub struct ActorCallOptions {
 }
 
 /// Options shared by [`TaskClient::start`](crate::clients::task::TaskClient::start) and
-/// [`TaskClient::call`](crate::clients::task::TaskClient::call): the
+/// [`TaskClient::call`](crate::clients::task::TaskClient::call) (inside [`TaskCallOptions`]): the
 /// [`ActorStartOptions`] the `POST /actor-tasks/{id}/runs` endpoint accepts. A task takes its
 /// input as JSON, and its permission level is that of its Actor, so there is no `content_type`
 /// or `force_permission_level`.
@@ -151,6 +151,19 @@ pub struct TaskStartOptions {
     /// Retry the start while the account lacks the resources for the run, see
     /// [`ActorStartOptions::wait_for_resources`].
     pub wait_for_resources: Option<WaitForResources>,
+}
+
+/// Options of [`TaskClient::call`](crate::clients::task::TaskClient::call).
+#[derive(Debug, Default, Clone)]
+pub struct TaskCallOptions {
+    /// The options of the run start.
+    pub start: TaskStartOptions,
+    /// The wait budget, in seconds, as in [`ActorCallOptions::wait_secs`]. Time spent retrying
+    /// under [`TaskStartOptions::wait_for_resources`] does not count toward it.
+    pub wait_secs: Option<i64>,
+    /// Where to redirect the log of the run while it is waited for, as in
+    /// [`ActorCallOptions::log`]: to the standard output by default.
+    pub log: LogRedirect,
 }
 
 impl From<TaskStartOptions> for ActorStartOptions {
@@ -349,27 +362,7 @@ impl ActorClient {
         if let Some(timeout) = self.ctx.timeout {
             run_client = run_client.with_timeout(timeout);
         }
-        let mut streamed_log = run_client
-            .get_streamed_log(StreamedLogOptions {
-                to_log: log,
-                from_start: true,
-            })
-            .await
-            .unwrap_or_else(|error| {
-                eprintln!("Log redirection could not start: {error}");
-                None
-            });
-        if let Some(streamed_log) = streamed_log.as_mut() {
-            // A redirection that was just created is not started yet, so this cannot fail.
-            let _ = streamed_log.start();
-        }
-        let finished = run_client.wait_for_finish(wait_secs).await;
-        if let Some(streamed_log) = streamed_log.as_mut() {
-            if let Err(error) = streamed_log.stop().await {
-                streamed_log.warn(&error);
-            }
-        }
-        finished
+        run_client.wait_for_finish_with_log(wait_secs, log).await
     }
 
     /// Builds the given version of the Actor and returns the created build.

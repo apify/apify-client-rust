@@ -42,7 +42,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             to_log: LogRedirect::to_sink(move |message: &str| {
                 println!("[{source_actor}] {message}")
             }),
-            from_start: true,
+            since: None,
         })
         .await?
         .ok_or("the run does not exist")?;

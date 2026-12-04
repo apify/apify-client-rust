@@ -39,9 +39,9 @@ be an Actor ID or a `username~name` (or `username/name`) reference.
 
 All fields are optional. Used by `start` and `start_raw`, and as `ActorCallOptions::start` by
 `call` and `call_raw` (there, `wait_for_finish` is server-side; `ActorCallOptions::wait_secs`
-controls client-side polling). [Tasks](tasks.md) take `TaskStartOptions`, which has the same
-fields except `content_type` and `force_permission_level`, because `POST /actor-tasks/{id}/runs`
-documents neither.
+controls client-side polling). [Tasks](tasks.md) take `TaskStartOptions` (inside
+`TaskCallOptions` for `call`), which has the same fields except `content_type` and
+`force_permission_level`, because `POST /actor-tasks/{id}/runs` documents neither.
 
 | Field | Type | Description |
 |---|---|---|
@@ -407,4 +407,5 @@ when it is `None`.
 Creating a version needs `versionNumber` and `sourceType` in the body, and so does every item of
 the `versions` array in an Actor create or update body. The writable source types are
 `SOURCE_FILES`, `GIT_REPO`, `TARBALL` and `GITHUB_GIST`; `SOURCE_CODE` can be read but not sent.
-Updating a version needs no required field.
+Updating a version needs no required field. `create` and `update` use the `Long` timeout tier by
+default, since a version can carry its source files; set another one with `with_timeout`.

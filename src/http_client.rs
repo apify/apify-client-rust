@@ -840,7 +840,7 @@ fn is_status_retryable(status: u16, retry_status_codes: Option<&[u16]>) -> bool 
 
 /// Only transport failures (network errors and timeouts) are retried. Serialization errors,
 /// invalid arguments and API errors are not.
-fn is_error_retryable(err: &ApifyClientError) -> bool {
+pub(crate) fn is_error_retryable(err: &ApifyClientError) -> bool {
     matches!(err, ApifyClientError::Http(_) | ApifyClientError::Timeout)
 }
 

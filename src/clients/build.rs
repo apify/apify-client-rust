@@ -69,6 +69,10 @@ impl BuildClient {
     /// OpenAPI document (not wrapped in a `data` envelope), returned as JSON. A build that does
     /// not exist, or has no OpenAPI definition, is a [`NotFound`](crate::ApiError::is_not_found)
     /// error: the response cannot tell the two apart.
+    ///
+    /// The API needs no token for the definition of a build of a public Actor, or of a build whose
+    /// owner set the general resource access to `Anyone with ID can read`. Otherwise, the token
+    /// must have access to the build, or the API answers with a `401` or `403` error.
     pub async fn get_openapi_definition(&self) -> ApifyClientResult<serde_json::Value> {
         let response = crate::clients::base::get_raw_required(
             &self.ctx,

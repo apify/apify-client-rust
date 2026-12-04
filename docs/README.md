@@ -31,7 +31,7 @@ Add the crate and an async runtime:
 
 ```toml
 [dependencies]
-apify-client = "0.18"
+apify-client = "0.19"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
@@ -75,12 +75,12 @@ root, so you can import them directly from `apify_client` — you never need the
 `apify_client::clients::<module>::<Type>` path. The complete set of re-exported option/parameter
 types is:
 
-- Actors: `ActorStartOptions`, `ActorCallOptions`, `TaskStartOptions`, `ActorBuildOptions`, `ActorListOptions`, `WaitForResources`
+- Actors: `ActorStartOptions`, `ActorCallOptions`, `TaskStartOptions`, `TaskCallOptions`, `ActorBuildOptions`, `ActorListOptions`, `WaitForResources`
 - Runs: `RunListOptions`, `RunResurrectOptions`, `RunMetamorphOptions`, `RunChargeOptions`, `LastRunOptions`
 - Datasets: `DatasetListItemsOptions`, `DatasetDownloadOptions`, `DownloadItemsFormat`
 - Key-value stores: `ListKeysOptions`, `GetRecordOptions`, `SetRecordOptions`
 - Request queues: `ListRequestsOptions`, `BatchAddRequestsOptions`
-- Store: `StoreListOptions`
+- Store: `StoreListOptions`, `StoreSearchOptions`, `StoreSearchResult`
 - Logs: `LogOptions`, `LogRedirect`, `LogSink`, `StdoutLogSink`, `StreamedLog`, `StreamedLogOptions`
 - Shared: `ListOptions`, `StorageListOptions`, `Timeout`
 - Server Actors: `ActorServerRequestOptions`, `ActorServerBody`, `ActorServerCompression`

@@ -20,7 +20,7 @@ It provides a resource-oriented, async interface that follows the
 
 ```toml
 [dependencies]
-apify-client = "0.18"
+apify-client = "0.19"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 serde_json = "1"          # for the `serde_json::Value` responses used in the Quick start
 ```
@@ -32,7 +32,8 @@ project needs `serde_json`. Two more dependencies are needed only for specific f
   `stream_with_options()`); it provides the `StreamExt` trait used to poll the returned stream.
   The [`raw_log`](examples/raw_log.rs) example imports `futures_util::StreamExt` for this. See
   [`docs/misc.md`](docs/misc.md#logs--clientlogbuild_or_run_id). Log redirection
-  (`ActorClient::call`, `RunClient::get_streamed_log`) needs no extra dependency.
+  (`ActorClient::call`, `TaskClient::call`, `RunClient::get_streamed_log`) needs no extra
+  dependency.
 - `chrono = "0.4"` — only if you construct or read timestamp values yourself. Model timestamp
   fields (e.g. `Actor::created_at`, `ActorRun::started_at`) are typed as `Option<chrono::DateTime<Utc>>`
   and `chrono` is **not** re-exported, so snippets that call `chrono::Utc::now()` (e.g. the
@@ -49,7 +50,7 @@ instead, disable the default features and name `rustls`. The `"zstd"` entry keep
 so drop it if you do not need it:
 
 ```toml
-apify-client = { version = "0.18", default-features = false, features = ["rustls", "zstd"] }
+apify-client = { version = "0.19", default-features = false, features = ["rustls", "zstd"] }
 ```
 
 The `rustls` feature requires `rustls-webpki` 0.103.16 or newer and `webpki-roots` 1.0.10 or
@@ -215,7 +216,7 @@ rest pass through). `isAtHome` reflects the `APIFY_IS_AT_HOME` environment varia
 | `client.schedules()` / `client.schedule(id)` | collection / single | Schedules |
 | `client.webhooks()` / `client.webhook(id)` | collection / single | Webhooks |
 | `client.webhook_dispatches()` / `client.webhook_dispatch(id)` | collection / single | Webhook dispatches |
-| `client.store()` | collection | Browse the Apify Store |
+| `client.store()` | collection | Browse and search the Apify Store |
 | `client.me()` / `client.user(id)` | single | User accounts |
 | `client.log(build_or_run_id)` | single | Build/run logs |
 

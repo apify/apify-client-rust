@@ -6,13 +6,51 @@
 
 | Method | Arguments | Returns | Description |
 |---|---|---|---|
-| `list(options)` | `StoreListOptions` | `PaginationList<ActorStoreListItem>` | One page of Store Actors. |
-| `iterate(options)` | `StoreListOptions` | `StoreActorIterator` | Lazy, page-fetching iterator. |
+| `list(options)` | `StoreListOptions` | `PaginationList<ActorStoreListItem>` | One page of Store Actors, in Store order. |
+| `iterate(options)` | `StoreListOptions` | `StoreActorIterator` | Lazy, page-fetching iterator over the Store listing. |
+| `search(options)` | `StoreSearchOptions` | `StoreSearchResult` | The Actors that match a query best, as a single page. |
 
-`StoreListOptions`: `offset`, `limit`, `search`, `sort_by`, `category`, `username`,
-`pricing_model`, `include_unrunnable_actors`, `allows_agentic_users`, `response_format`.
+The API serves the Store in two ways, and the client has a method for each. `list` and `iterate`
+browse the whole Store. `search` finds Actors by a text query.
+
+`StoreListOptions`: `offset`, `limit`, `category`, `username`, `pricing_model`,
+`include_unrunnable_actors`, `response_format`, `include_input_schema`.
 `limit` means a single page's size for `list`, but a cap on the *total* number of
-items yielded for `iterate` (see below).
+items yielded for `iterate` (see below). A page has at most 1000 items, or 10 with
+`include_input_schema`. The API has no option to change the order of a listing, which is the
+Store order: sort the results on the client if you need a different one. `category` takes one or
+more category IDs separated by commas, such as `AI_AND_ML`; an Actor must match all of them, and an
+unknown category makes the API answer with a `400` error.
+
+`StoreSearchOptions`: a required, non-empty `search`, and `limit`, `category`, `username`,
+`pricing_model`, `include_unrunnable_actors`, `response_format`, `include_input_schema`. There is no
+`offset`. An empty `search` fails with `ApifyClientError::InvalidArgument`, because the API answers
+it with the Store listing.
+
+The API ranks the results of a search by relevance and returns them as a single page of at most
+100 Actors, so a larger `limit` is reduced to 100. It ignores `offset`, and it reports the number
+of Actors it returned as `total`, not the number of Actors that match. A search therefore can't be
+paged through, and `search` has no iterator. `StoreSearchResult` has `items` and `limit`, the
+limit the API applied. When `items.len()` equals it, more Actors may match than were returned:
+narrow the search with a more specific query or with the filters.
+
+```rust,no_run
+# use apify_client::{ApifyClient, StoreSearchOptions};
+# async fn run(client: ApifyClient) -> Result<(), Box<dyn std::error::Error>> {
+let result = client
+    .store()
+    .search(StoreSearchOptions {
+        search: "instagram posts".to_string(),
+        limit: Some(10),
+        ..Default::default()
+    })
+    .await?;
+for actor in result.items {
+    println!("{}: {:?}", actor.id, actor.title.or(actor.name));
+}
+# Ok(())
+# }
+```
 
 `StoreActorIterator` is a type alias for `ListIterator<ActorStoreListItem>` (the shared iterator
 returned by every collection's `iterate`), re-exported at the crate root alongside `ListIterator`
@@ -50,7 +88,7 @@ while let Some(actor) = iter.next().await? {
 # }
 ```
 
-`ActorStoreListItem` (from `apify_client::models`) is the element type yielded by both `list`
+`ActorStoreListItem` (from `apify_client::models`) is the element type yielded by `list`, `search`
 and the iterator. Its fields:
 
 | Field | Type | Description |

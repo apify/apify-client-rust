@@ -339,6 +339,8 @@ impl KeyValueStoreClient {
     /// value fails with
     /// [`InvalidArgument`](crate::ApifyClientError::InvalidArgument) before any request is sent.
     /// Leave it out for a URL that does not expire.
+    ///
+    /// The signature grants access to the list of all keys of the store until it expires.
     pub async fn create_keys_public_url(
         &self,
         expires_in_secs: Option<i64>,
