@@ -8,8 +8,7 @@ to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 - Synced with Apify OpenAPI spec `v2-2026-12-04T092717Z` (`API_SPEC_VERSION`). The spec only
-  corrects the documented 401 Unauthorized examples and shortens the error type list in the API
-  reference. The API itself does not change.
+  corrects the documented 401 Unauthorized examples. The API itself does not change.
 
 ## [0.19.0] - 2026-12-03
 
