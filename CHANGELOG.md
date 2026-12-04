@@ -4,6 +4,13 @@ All notable changes to the Rust Apify API client are documented here. The format
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres
 to [Semantic Versioning](https://semver.org/).
 
+## [0.19.1] - 2026-12-04
+
+### Changed
+- Synced with Apify OpenAPI spec `v2-2026-12-04T092717Z` (`API_SPEC_VERSION`). The spec only
+  corrects the documented 401 Unauthorized examples and shortens the error type list in the API
+  reference. The API itself does not change.
+
 ## [0.19.0] - 2026-12-03
 
 ### Added
