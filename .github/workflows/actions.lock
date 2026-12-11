@@ -6,11 +6,9 @@ workflows:
     '.github/workflows/rust-integration-tests.yml':
         - 'actions/cache@v4.3.0'
         - 'actions/checkout@v4.4.0'
-        - 'dtolnay/rust-toolchain@stable'
     '.github/workflows/rust-publish.yml':
         - 'actions/cache@v4.3.0'
         - 'actions/checkout@v4.4.0'
-        - 'dtolnay/rust-toolchain@stable'
         - 'rust-lang/crates-io-auth-action@v1.0.6'
 dependencies:
     'actions/cache@v4.3.0':
@@ -23,11 +21,6 @@ dependencies:
         commit: 'sha1-11d5960a326750d5838078e36cf38b85af677262'
         owner_id: 44036562
         repo_id: 197814629
-    'dtolnay/rust-toolchain@stable':
-        ref: 'stable'
-        commit: 'sha1-39008827e6b4319a349e9a42dfc90579dd25f1ca'
-        owner_id: 1940490
-        repo_id: 260749683
     'rust-lang/crates-io-auth-action@v1.0.6':
         ref: 'v1.0.6'
         commit: 'sha1-3268eb413133e2960fa4ae0e963ca76380c54cd9'
