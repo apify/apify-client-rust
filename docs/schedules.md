@@ -17,7 +17,7 @@ Obtained via `client.schedules()` (collection) and `client.schedule(id)` (single
 | `get()` | — | `Option<Schedule>` | Fetches the schedule. |
 | `update(fields)` | `&impl Serialize` | `Schedule` | Updates the schedule. |
 | `delete()` | — | `()` | Deletes the schedule. |
-| `get_log()` | — | `String` | Fetches the schedule's invocation log. A `404` is an error. |
+| `get_log()` | — | `Vec<ScheduleLogEntry>` | Fetches the schedule's invocation log. A `404` is an error. |
 
 ## The `Schedule` model
 
@@ -32,4 +32,16 @@ by the API are preserved in `extra`.
 | `name` | `Option<String>` | Technical name of the schedule. |
 | `cron_expression` | `Option<String>` | The cron expression that determines when the schedule fires. |
 | `is_enabled` | `Option<bool>` | Whether the schedule is currently enabled. |
+| `extra` | `Extra` | Any other fields returned by the API. |
+
+## The `ScheduleLogEntry` model
+
+`ScheduleLogEntry` lives in `apify_client::models`. Returned by `ScheduleClient::get_log`. Unknown
+fields returned by the API are preserved in `extra`.
+
+| Field | Type | Description |
+|---|---|---|
+| `message` | `String` | Message of the log entry, for example `Schedule invoked`. |
+| `level` | `String` | Log level of the entry, for example `INFO`. |
+| `created_at` | `DateTime<Utc>` | When the entry was created. |
 | `extra` | `Extra` | Any other fields returned by the API. |
