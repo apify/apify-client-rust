@@ -128,6 +128,25 @@ async fn a_log_stream_is_yielded_for_an_existing_log() {
     assert_eq!(chunk, b"line");
 }
 
+/// The schedule log is a `data` array of entries, returned parsed rather than as raw JSON.
+#[tokio::test]
+async fn a_schedule_log_is_parsed_into_entries() {
+    let backend = MockBackend::new(vec![ok_data(json!([
+        { "message": "Schedule invoked", "level": "INFO", "createdAt": "2019-03-26T12:28:00.370Z" },
+        { "message": "Run failed", "level": "ERROR", "createdAt": "2019-03-26T12:29:00.000Z" }
+    ]))]);
+    let client = client_with(backend, 0);
+    let log = client.schedule("s").get_log().await.unwrap();
+    assert_eq!(log.len(), 2);
+    assert_eq!(log[0].message, "Schedule invoked");
+    assert_eq!(log[0].level, "INFO");
+    assert_eq!(
+        log[0].created_at.to_rfc3339(),
+        "2019-03-26T12:28:00.370+00:00"
+    );
+    assert_eq!(log[1].level, "ERROR");
+}
+
 /// The fixed sub-paths of a resource cannot tell a missing resource from a missing sub-resource,
 /// so a `404` is an error even for a client with an id.
 #[tokio::test]

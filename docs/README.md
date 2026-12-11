@@ -104,7 +104,7 @@ but the short crate-root path above is the supported, stable way to import these
 API resource/response **models** (`Actor`, `ActorRun`, `Build`, `Dataset`, `KeyValueStore`,
 `KeyValueStoreKey`, `KeyValueStoreKeysPage`, `KeyValueStoreRecord`, `RequestQueue`,
 `RequestQueueRequest`, `RequestQueueHead`, `RequestQueueOperationInfo`, `Task`, `Schedule`,
-`Webhook`, `WebhookDispatch`, `ActorStoreListItem`, `User`, …) all live in the
+`ScheduleLogEntry`, `Webhook`, `WebhookDispatch`, `ActorStoreListItem`, `User`, …) all live in the
 `apify_client::models` module and are imported from there:
 
 ```rust,no_run

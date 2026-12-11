@@ -3,12 +3,12 @@
 use serde::Serialize;
 
 use crate::clients::base::{
-    delete_resource, get_raw_required, get_resource, update_resource, ResourceContext,
+    delete_resource, get_resource, get_resource_required, update_resource, ResourceContext,
 };
 use crate::common::QueryParams;
 use crate::error::ApifyClientResult;
 use crate::http_client::HttpClient;
-use crate::models::Schedule;
+use crate::models::{Schedule, ScheduleLogEntry};
 use crate::timeouts::Timeout;
 
 /// Client for a specific schedule.
@@ -41,14 +41,12 @@ impl ScheduleClient {
         delete_resource(&self.ctx, None, Timeout::Short).await
     }
 
-    /// Fetches the schedule's invocation log as text.
+    /// Fetches the schedule's invocation log as a list of entries.
     ///
     /// A schedule that does not exist is a [`NotFound`](crate::ApiError::is_not_found) error:
     /// the log is a fixed sub-path of the schedule, so a `404` cannot be told apart from a
     /// missing log.
-    pub async fn get_log(&self) -> ApifyClientResult<String> {
-        let response =
-            get_raw_required(&self.ctx, Some("log"), &QueryParams::new(), Timeout::Medium).await?;
-        Ok(String::from_utf8_lossy(&response.body).into_owned())
+    pub async fn get_log(&self) -> ApifyClientResult<Vec<ScheduleLogEntry>> {
+        get_resource_required(&self.ctx, Some("log"), &QueryParams::new(), Timeout::Medium).await
     }
 }
