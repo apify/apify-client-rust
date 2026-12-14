@@ -23,7 +23,7 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     env:
-      # What the former toolchain action set: no incremental data in the cached `target`.
+      # No incremental build data in the cached `target`.
       CARGO_INCREMENTAL: '0'
       CARGO_TERM_COLOR: always
     steps:
@@ -42,8 +42,7 @@ jobs:
           fi
 
       - name: Install Rust toolchain
-        # `stable` is a moving branch, so the lockfile pin of the action went stale. The runner
-        # image ships rustup, which needs no pin.
+        # rustup ships with the runner image; a toolchain action would need a lockfile pin.
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
           rustup default stable

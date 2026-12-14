@@ -41,7 +41,7 @@ impl ScheduleClient {
         delete_resource(&self.ctx, None, Timeout::Short).await
     }
 
-    /// Fetches the schedule's invocation log as a list of entries.
+    /// Fetches the schedule's invocation log as a list of entries, up to 1000 invocations.
     ///
     /// A schedule that does not exist is a [`NotFound`](crate::ApiError::is_not_found) error:
     /// the log is a fixed sub-path of the schedule, so a `404` cannot be told apart from a

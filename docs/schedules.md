@@ -17,7 +17,7 @@ Obtained via `client.schedules()` (collection) and `client.schedule(id)` (single
 | `get()` | — | `Option<Schedule>` | Fetches the schedule. |
 | `update(fields)` | `&impl Serialize` | `Schedule` | Updates the schedule. |
 | `delete()` | — | `()` | Deletes the schedule. |
-| `get_log()` | — | `Vec<ScheduleLogEntry>` | Fetches the schedule's invocation log. A `404` is an error. |
+| `get_log()` | — | `Vec<ScheduleLogEntry>` | Fetches the schedule's invocation log, up to 1000 invocations. A `404` is an error. |
 
 ## The `Schedule` model
 
@@ -36,8 +36,9 @@ by the API are preserved in `extra`.
 
 ## The `ScheduleLogEntry` model
 
-`ScheduleLogEntry` lives in `apify_client::models`. Returned by `ScheduleClient::get_log`. Unknown
-fields returned by the API are preserved in `extra`.
+`ScheduleLogEntry` lives in `apify_client::models` (`use apify_client::models::ScheduleLogEntry;`).
+Returned by `ScheduleClient::get_log`. Unknown fields returned by the API are preserved in
+`extra`.
 
 | Field | Type | Description |
 |---|---|---|
