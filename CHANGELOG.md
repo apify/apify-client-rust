@@ -7,8 +7,9 @@ to [Semantic Versioning](https://semver.org/).
 ## [0.20.0] - 2026-12-11
 
 ### Changed
-- Synced with Apify OpenAPI spec `v2-2026-12-11T101351Z` (`API_SPEC_VERSION`). The spec only
-  changes descriptions and the documented 401 Unauthorized error types.
+- Synced with Apify OpenAPI spec `v2-2026-12-11T143942Z` (`API_SPEC_VERSION`). The spec only
+  changes descriptions and the documented 401 Unauthorized error types. The client keeps the
+  error type as a free string, so no code change is needed.
 - **Breaking:** `ScheduleClient::get_log` returns `Vec<ScheduleLogEntry>` instead of the raw JSON
   body as a `String`. The new `ScheduleLogEntry` model has `message`, `level`, and `created_at`.
 
