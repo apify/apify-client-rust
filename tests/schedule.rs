@@ -126,7 +126,11 @@ async fn schedule_crud_flow() {
     assert_eq!(updated.cron_expression.as_deref(), Some("0 12 * * *"));
 
     // Fetch the schedule's invocation log (simple GET; may be empty for a new schedule).
-    let _log = schedule_client.get_log().await.expect("get schedule log");
+    let log = schedule_client.get_log().await.expect("get schedule log");
+    for entry in &log {
+        assert!(!entry.message.is_empty());
+        assert!(!entry.level.is_empty());
+    }
 
     // Delete.
     schedule_client.delete().await.expect("delete schedule");

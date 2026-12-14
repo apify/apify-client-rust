@@ -4,6 +4,13 @@ All notable changes to the Rust Apify API client are documented here. The format
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres
 to [Semantic Versioning](https://semver.org/).
 
+## [0.20.0] - 2026-12-11
+
+### Changed
+- `API_SPEC_VERSION` is now `v2-2026-12-11T143942Z`.
+- **Breaking:** `ScheduleClient::get_log` returns `Vec<ScheduleLogEntry>` instead of the raw JSON
+  body as a `String`. The new `ScheduleLogEntry` model has `message`, `level`, and `created_at`.
+
 ## [0.19.0] - 2026-12-03
 
 ### Added

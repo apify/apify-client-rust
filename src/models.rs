@@ -701,6 +701,21 @@ pub struct Schedule {
     pub extra: Extra,
 }
 
+/// One entry of a schedule's invocation log.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleLogEntry {
+    /// Message of the log entry, for example `Schedule invoked`.
+    pub message: String,
+    /// Log level of the entry, for example `INFO`.
+    pub level: String,
+    /// When the entry was created.
+    pub created_at: DateTime<Utc>,
+    /// Any other fields returned by the API.
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
 /// A webhook that notifies an external URL on Actor events.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
