@@ -71,6 +71,10 @@ async fn get_actor() {
         .expect("get actor by id")
         .expect("actor should exist");
     assert_eq!(fetched.id, actor.id);
+    // The Store listing fields are typed, so they never fall through to `extra`.
+    for key in ["isListed", "listedAt", "delistedAt"] {
+        assert!(!fetched.extra.contains_key(key), "{key} should be typed");
+    }
 }
 
 /// Iteration: the Actor collection iterator yields a just-created Actor across pages.

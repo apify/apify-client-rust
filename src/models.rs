@@ -76,6 +76,15 @@ pub struct Actor {
     /// Whether the Actor is publicly available in Apify Store.
     #[serde(default)]
     pub is_public: Option<bool>,
+    /// Whether the Actor is listed in Apify Store. `None` while the listing is pending.
+    #[serde(default)]
+    pub is_listed: Option<bool>,
+    /// When the Actor was last listed in Apify Store. Delisting the Actor doesn't clear it.
+    #[serde(default)]
+    pub listed_at: Option<DateTime<Utc>>,
+    /// When the Actor was last delisted from Apify Store. Listing the Actor again doesn't clear it.
+    #[serde(default)]
+    pub delisted_at: Option<DateTime<Utc>>,
     /// When the Actor was created.
     #[serde(default)]
     pub created_at: Option<DateTime<Utc>>,
@@ -881,6 +890,24 @@ pub struct ActorEnvVar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn actor_deserializes_the_store_listing_state() {
+        let actor: Actor = serde_json::from_value(serde_json::json!({
+            "id": "actor",
+            "isListed": true,
+            "listedAt": "2026-03-02T10:15:00.000Z",
+            "delistedAt": null
+        }))
+        .unwrap();
+        assert_eq!(actor.is_listed, Some(true));
+        assert_eq!(
+            actor.listed_at.map(|at| at.to_rfc3339()).as_deref(),
+            Some("2026-03-02T10:15:00+00:00")
+        );
+        assert!(actor.delisted_at.is_none());
+        assert!(actor.extra.is_empty());
+    }
 
     #[test]
     fn url_fields_are_normalized_to_the_whatwg_serialization() {

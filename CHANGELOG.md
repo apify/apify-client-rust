@@ -4,6 +4,14 @@ All notable changes to the Rust Apify API client are documented here. The format
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres
 to [Semantic Versioning](https://semver.org/).
 
+## [0.21.0] - 2026-12-18
+
+### Added
+- `Actor::is_listed`, `listed_at`, and `delisted_at` report the Apify Store listing state.
+
+### Changed
+- `API_SPEC_VERSION` is now `v2-2026-12-17T150442Z`.
+
 ## [0.20.0] - 2026-12-11
 
 ### Changed
