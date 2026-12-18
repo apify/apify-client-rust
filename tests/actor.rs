@@ -71,6 +71,23 @@ async fn get_actor() {
         .expect("get actor by id")
         .expect("actor should exist");
     assert_eq!(fetched.id, actor.id);
+    // A new private Actor has never been listed.
+    assert_eq!(fetched.is_listed, None);
+    assert!(fetched.listed_at.is_none() && fetched.delisted_at.is_none());
+}
+
+/// Simple GET: a public Store Actor reports its listing state.
+#[tokio::test(flavor = "multi_thread")]
+async fn get_public_actor_listing_state() {
+    let client = require_client!();
+    let actor = client
+        .actor("apify/hello-world")
+        .get()
+        .await
+        .expect("get public actor")
+        .expect("public actor should exist");
+    assert_eq!(actor.is_listed, Some(true));
+    assert!(actor.listed_at.is_some());
 }
 
 /// Iteration: the Actor collection iterator yields a just-created Actor across pages.

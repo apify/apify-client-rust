@@ -190,6 +190,9 @@ example:
 | `title` | `Option<String>` | Human-readable title shown in the UI. |
 | `description` | `Option<String>` | Description of what the Actor does. |
 | `is_public` | `Option<bool>` | Whether the Actor is published in Apify Store. |
+| `is_listed` | `Option<bool>` | Whether the Actor is listed in Apify Store. `None` if the Actor isn't listed yet or the listing is pending. |
+| `listed_at` | `Option<DateTime<Utc>>` | When the Actor was last listed in Apify Store. Delisting doesn't clear it. |
+| `delisted_at` | `Option<DateTime<Utc>>` | When the Actor was last delisted from Apify Store. Listing again doesn't clear it. |
 | `created_at` | `Option<DateTime<Utc>>` | When the Actor was created. |
 | `modified_at` | `Option<DateTime<Utc>>` | When the Actor was last modified. |
 | `standby_url` | `Option<String>` | URL for sending requests to the Actor's server, or `None` if the Standby mode isn't enabled. |
