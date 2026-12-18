@@ -6,11 +6,11 @@ to [Semantic Versioning](https://semver.org/).
 
 ## [0.21.0] - 2026-12-18
 
-### Added
-- `Actor::is_listed`, `listed_at`, and `delisted_at` report the Apify Store listing state.
-
 ### Changed
 - `API_SPEC_VERSION` is now `v2-2026-12-17T150442Z`.
+- **Breaking:** `Actor` has the new fields `is_listed`, `listed_at`, and `delisted_at`, which report
+  the Apify Store listing state. `isListed`, `listedAt`, and `delistedAt` are no longer in
+  `Actor::extra`.
 
 ## [0.20.0] - 2026-12-11
 

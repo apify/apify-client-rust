@@ -76,7 +76,7 @@ pub struct Actor {
     /// Whether the Actor is publicly available in Apify Store.
     #[serde(default)]
     pub is_public: Option<bool>,
-    /// Whether the Actor is listed in Apify Store. `None` while the listing is pending.
+    /// Whether the Actor is listed in Apify Store. `None` if the Actor isn't listed yet or the listing is pending.
     #[serde(default)]
     pub is_listed: Option<bool>,
     /// When the Actor was last listed in Apify Store. Delisting the Actor doesn't clear it.
